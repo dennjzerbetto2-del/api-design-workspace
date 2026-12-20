@@ -102,3 +102,33 @@ Gli oggetti annidati come responses vengono sostituiti per intero se forniti.
 Sono supportati percorsi definiti direttamente in paths, senza riferimenti
 a Path Item. Il server modifica l'albero YAML, valida e salva atomicamente
 il file. La serializzazione può normalizzare la formattazione.
+
+## Schemi in components/schemas via MCP
+
+Riavvia il server dopo l'aggiornamento. Usa il nome dello schema in
+`name` e la `revision` restituita da read_openapi o dall'ultima scrittura.
+
+- `add_schema` crea lo schema, incluse le sezioni mancanti. Esempio di argomenti
+  con un segnaposto per la revisione corrente
+
+  ```json
+  {
+    "name": "Shipment",
+    "revision": "<revision>",
+    "schema": {
+      "type": "object",
+      "properties": { "trackingCode": { "type": "string" } }
+    }
+  }
+  ```
+
+- `update_schema` accetta `changes`, ad esempio
+  `{"description":"Spedizione","deprecated":null}`. I campi omessi rimangono
+  invariati. Un valore null elimina il campo. Se specifichi properties,
+  fornisci tutte le proprietà da conservare.
+- `delete_schema` richiede solo name e revision. Prima di eliminare uno
+  schema aggiorna gli eventuali riferimenti locali che puntano a esso.
+
+Il server valida il documento prima di salvarlo. Una revisione superata,
+uno schema duplicato o un riferimento locale non risolto bloccano
+la scrittura. La GUI aggiorna la sezione Schemas se non hai bozze aperte.

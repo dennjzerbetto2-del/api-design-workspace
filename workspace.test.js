@@ -74,3 +74,37 @@ test('endpoint tools preserve sibling operations and reject invalid edits', asyn
     { method: 'GET', path: '/projects', operationId: 'listProjects' }
   ]);
 });
+
+test('schema edits preserve siblings and reject broken references and stale writes', async t => {
+  const { client, call } = await workspace(t);
+  const read = await client.callTool({ name: 'read_openapi' });
+  let revision = read.structuredContent.revision;
+  const original = revision;
+  async function edit(action, name, args = {}) {
+    const result = await client.callTool({
+      name: action + '_schema', arguments: { name, revision, ...args }
+    });
+    if (result.isError) throw Error(result.content[0].text);
+    revision = result.structuredContent.revision;
+  }
+  const schema = { type: 'string', description: 'Old', minLength: 1 };
+  await edit('add', 'Project.ID', { schema });
+  await edit('add', 'Project', { schema: {
+    type: 'object', properties: { id: { $ref: '#/components/schemas/Project.ID' } }
+  } });
+  const before = await call('read_openapi');
+  await assert.rejects(edit('add', 'Project', { schema }), /already exists/);
+  await assert.rejects(edit('delete', 'Missing'), /not found/);
+  await assert.rejects(edit('delete', 'Project', { revision: original }), /conflict/);
+  await assert.rejects(edit('delete', 'Project.ID'), /Invalid OpenAPI/);
+  await assert.rejects(edit('update', 'Project.ID', { changes: { type: 'bad' } }), /Invalid OpenAPI/);
+  assert.equal(await call('read_openapi'), before);
+  await edit('update', 'Project.ID', { changes: { description: null, minLength: 2 } });
+  await edit('delete', 'Project');
+  const text = await call('read_openapi');
+  assert.match(text, /minLength: 2/);
+  assert.doesNotMatch(text, /description: Old/);
+  await edit('delete', 'Project.ID');
+  assert.doesNotMatch(await call('read_openapi'), /components:/);
+  assert.match(await call('list_operations'), /listProjects/);
+});

@@ -98,3 +98,39 @@ test('Swagger Editor follows MCP endpoint creation, update and deletion', async 
   await projects.waitFor();
   assert.doesNotMatch(await call('read_openapi'), /health/);
 });
+
+test('Swagger Editor follows MCP schema edits without a reload', async t => {
+  const { base, client } = await workspace(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  await page.goto(base);
+  await page.getByRole('heading', { name: /Workspace Catalog/ }).waitFor();
+  const read = await client.callTool({ name: 'read_openapi' });
+  let revision = read.structuredContent.revision;
+  async function edit(action, args = {}) {
+    const result = await client.callTool({
+      name: action + '_schema', arguments: { name: 'Shipment', revision, ...args }
+    });
+    assert.ok(!result.isError, result.content[0].text);
+    revision = result.structuredContent.revision;
+  }
+  const models = page.locator('.swagger-ui .models');
+  const title = models.getByText('Shipment', { exact: true }).first();
+  async function checkProperty(name) {
+    await title.waitFor();
+    const property = models.getByText(name, { exact: true }).first();
+    if (!await property.isVisible()) await title.click();
+    await property.waitFor();
+  }
+  await edit('add', { schema: { type: 'object', properties: { trackingCode: { type: 'string' } } } });
+  await checkProperty('trackingCode');
+  await edit('update', { changes: { properties: { trackingNumber: { type: 'integer' } } } });
+  await page.getByText('Aggiornato da disco').waitFor();
+  await models.getByText('trackingCode', { exact: true }).first().waitFor({ state: 'hidden' });
+  await checkProperty('trackingNumber');
+  await edit('delete');
+  await title.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'GET /projects List design projects', exact: true }).waitFor();
+});
