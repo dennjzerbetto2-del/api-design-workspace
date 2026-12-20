@@ -373,3 +373,43 @@ test('Swagger Editor synchronizes security schemes in Authorize without a reload
   await authorize.waitFor({ state: 'hidden' });
   await operation.waitFor();
 });
+
+test('Swagger Editor synchronizes reusable links in an expanded response', async t => {
+  const { base, client } = await workspace(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1280 } });
+  page.setDefaultTimeout(12000);
+  await page.goto(base);
+  const operation = page.getByRole('button', { name: 'GET /projects List design projects', exact: true });
+  await operation.waitFor();
+  const edit = await revisionClient(client);
+  const name = 'BrowseProjects';
+  const editor = page.locator('.ace_content');
+  const key = editor.getByText(/BrowseProjects/).first();
+  const preview = page.locator('.swagger-ui .opblock');
+  const link = preview.locator('.operation-link');
+  const endpoint = { path: '/projects', method: 'GET' };
+  const response = { description: 'Project list' };
+  const links = { browse: { $ref: '#/components/links/BrowseProjects' } };
+  await edit('add_link', { name, link: { operationId: 'listProjects', description: 'Browse again' } });
+  await key.waitFor();
+  await edit('update_endpoint', { ...endpoint, changes: {
+    responses: { '200': { ...response, links } }
+  } });
+  await editor.getByText(/components\/links\/BrowseProjects/).first().waitFor();
+  await operation.click();
+  await link.getByText('Browse again', { exact: true }).waitFor();
+  await link.locator('pre').filter({ hasText: 'listProjects' }).waitFor();
+  const operationRef = '#/paths/~1projects/get';
+  await edit('update_link', { name, changes: { operationId: null, operationRef, description: 'Reload list' } });
+  await editor.getByText(/Reload list/).first().waitFor();
+  await link.getByText('Reload list', { exact: true }).waitFor();
+  await link.locator('pre').filter({ hasText: operationRef }).waitFor();
+  await edit('update_endpoint', { ...endpoint, changes: { responses: { '200': response } } });
+  await preview.getByText('No links', { exact: true }).waitFor();
+  await edit('delete_link', { name });
+  await key.waitFor({ state: 'detached' });
+  await editor.getByText(/listProjects/).first().waitFor();
+  await preview.getByText('Project list', { exact: true }).waitFor();
+});

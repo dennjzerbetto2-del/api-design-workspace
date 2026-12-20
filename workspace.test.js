@@ -317,3 +317,35 @@ test('security schemes respect global and operation requirements and stale revis
   assert.doesNotMatch(await call('read_openapi'), /securitySchemes:/);
   assert.match(await call('list_operations'), /listProjects/);
 });
+
+test('link tools preserve response references and require a single operation target', async t => {
+  const { client, call } = await workspace(t);
+  const edit = await revisionClient(client);
+  const name = 'Project.List';
+  const link = { operationId: 'listProjects', description: 'Original link' };
+  const stale = await edit('add_link', { name, link });
+  await edit('add_link', { name: 'Other', link });
+  const links = { browse: { $ref: '#/components/links/Project.List' } };
+  await edit('add_response', { name: 'Created', response: { description: 'Created project', links } });
+  const before = await call('read_openapi');
+  await assert.rejects(edit('add_link', { name, link }), /Link already exists/);
+  await assert.rejects(edit('update_link', { name: 'Missing', changes: link }), /Link not found/);
+  await assert.rejects(edit('delete_link', { name, revision: stale }), /conflict/);
+  await assert.rejects(edit('delete_link', { name }), /Invalid OpenAPI/);
+  const operationRef = '#/paths/~1projects/get';
+  await assert.rejects(edit('update_link', { name, changes: { operationRef } }), /Invalid OpenAPI/);
+  await assert.rejects(edit('update_link', { name, changes: { operationId: null } }), /Invalid OpenAPI/);
+  assert.equal(await call('read_openapi'), before);
+  await edit('update_link', { name, changes: { operationId: null, operationRef } });
+  const updated = await call('read_openapi');
+  assert.ok(updated.includes(operationRef));
+  assert.equal(updated.match(/Original link/g).length, 2);
+  await edit('update_response', { name: 'Created', changes: { links: null } });
+  await edit('delete_link', { name });
+  assert.match(await call('read_openapi'), /Other:/);
+  await edit('delete_link', { name: 'Other' });
+  const final = await call('read_openapi');
+  assert.doesNotMatch(final, /links:/);
+  assert.match(final, /Created project/);
+  assert.match(await call('list_operations'), /listProjects/);
+});
