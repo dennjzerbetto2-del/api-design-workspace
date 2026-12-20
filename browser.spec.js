@@ -121,13 +121,17 @@ test('Swagger Editor follows MCP schema edits without a reload', async t => {
   async function checkProperty(name) {
     await title.waitFor();
     const property = models.getByText(name, { exact: true }).first();
-    if (!await property.isVisible()) await title.click();
+    // Swagger can rebuild the model panel while applying an external edit.
+    // Expand only a collapsed model, never toggle a panel still rendering.
+    const collapsed = models.locator('.model-toggle.collapsed').first();
+    await property.or(collapsed).first().waitFor();
+    if (await collapsed.isVisible()) await title.click();
     await property.waitFor();
   }
   await edit('add', { schema: { type: 'object', properties: { trackingCode: { type: 'string' } } } });
   await checkProperty('trackingCode');
   await edit('update', { changes: { properties: { trackingNumber: { type: 'integer' } } } });
-  await page.getByText('Aggiornato da disco').waitFor();
+  await page.locator('.ace_content').getByText(/trackingNumber/).first().waitFor();
   await models.getByText('trackingCode', { exact: true }).first().waitFor({ state: 'hidden' });
   await checkProperty('trackingNumber');
   await edit('delete');
