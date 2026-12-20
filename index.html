@@ -32,11 +32,14 @@
       statePlugins: {
         spec: {
           wrapActions: {
-            updateJsonSpec: (original, { specActions }) => spec => {
+            updateJsonSpec: (original, { specActions, specSelectors }) => spec => {
+              const previous = specSelectors.specJson().get("paths")
               const result = original(spec)
               for (const [path, item] of Object.entries(spec?.paths ?? {})) {
                 for (const method of ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']) {
-                  if (item?.[method] && (item.parameters || item[method].parameters)) {
+                  const old = previous?.get?.(path)
+                  if (item?.[method] && (item.parameters || item[method].parameters ||
+                      old?.getIn?.([method, "parameters"]) || old?.get?.("parameters"))) {
                     specActions.requestResolvedSubtree(['paths', path, method])
                   }
                 }
