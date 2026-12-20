@@ -38,3 +38,11 @@ il documento con read_openapi o verificarlo con validate_openapi.
 Ogni chiamata rilegge il file salvato. Le modifiche nel browser restano
 locali fino all'esportazione. Usa un singolo documento con percorsi
 definiti direttamente in paths. I riferimenti esterni non vengono risolti.
+
+## Test nel browser
+
+GitHub Actions esegue i test HTTP/MCP e Chromium sulle PR e sui push a main.
+Per riprodurre il test grafico dopo npm ci, esegui
+`npx playwright install --with-deps chromium --only-shell` e
+`npm run test:gui`. Il test usa una porta temporanea e modifica solo
+la copia in memoria del contratto di esempio.
