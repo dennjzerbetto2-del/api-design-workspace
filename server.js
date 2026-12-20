@@ -183,4 +183,8 @@ componentTool('securityScheme', 'add', 'Define a reusable security scheme withou
 componentTool('securityScheme', 'update', 'Update top-level security scheme fields. Null removes a field. Supply complete nested fields.', { changes: fields });
 componentTool('securityScheme', 'delete', 'Remove an unused security scheme by component name.', {});
 
+componentTool('link', 'add', 'Create a reusable OpenAPI link with either operationId or operationRef under components.links.', { link: fields });
+componentTool('link', 'update', 'Replace provided top-level link fields. Null removes a field. Supply complete nested fields.', { changes: fields });
+componentTool('link', 'delete', 'Remove an unused reusable link by component name.', {});
+
 await server.connect(new StdioServerTransport());

@@ -54,6 +54,12 @@ export async function saveContract(file, text, expected) {
         throw Error("Example value and externalValue are mutually exclusive");
       }
     }
+    for (const link of Object.values(document.components?.links ?? {})) {
+      if (Object.hasOwn(link, '$ref')) continue;
+      if (Object.hasOwn(link, 'operationId') === Object.hasOwn(link, 'operationRef')) {
+        throw Error('A link requires exactly one operation target');
+      }
+    }
     const api = await SwaggerParser.validate(document, { resolve: { external: false } });
     checkSecurityRequirements(api);
   } catch (error) {

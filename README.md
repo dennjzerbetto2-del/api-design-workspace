@@ -338,3 +338,37 @@ il contratto e non implementa l'autenticazione del backend.
 - `delete_security_scheme` riceve name e revision. Prima di eliminarlo,
   aggiorna i requisiti security globali e delle operazioni che lo usano.
   Il salvataggio rifiuta i riferimenti a schemi mancanti.
+
+## Link riutilizzabili in components/links via MCP
+
+Riavvia il server dopo l'aggiornamento. Passa a ogni chiamata il nome
+del componente in `name` e la `revision` di read_openapi o dell'ultima
+scrittura riuscita.
+
+Per creare un link con `add_link`, sostituisci il segnaposto con la
+revisione corrente.
+
+```json
+{
+  "name": "BrowseProjects",
+  "revision": "<revision>",
+  "link": {
+    "operationId": "listProjects",
+    "description": "Mostra i progetti"
+  }
+}
+```
+
+Per collegarlo a una risposta aggiungi
+`"links":{"browse":{"$ref":"#/components/links/BrowseProjects"}}`
+alla risposta tramite update_endpoint o update_response, preservando
+le altre voci. Swagger Editor mostra il link nella colonna Links.
+
+- `update_link` riceve name, revision e changes. Per cambiare destinazione
+  usa ad esempio `{"operationId":null,"operationRef":"#/paths/~1projects/get"}`.
+  Un link definito direttamente richiede uno solo tra operationId e
+  operationRef. Null rimuove un campo. Le mappe come parameters vanno
+  inviate per intero se modificate.
+- `delete_link` riceve name e revision. Prima di eliminare un link rimuovi
+  i riferimenti locali al componente. Se la validazione fallisce il file
+  resta invariato.
