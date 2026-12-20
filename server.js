@@ -123,9 +123,10 @@ endpointTool('update', 'Replace supplied top-level operation fields. Null remove
 endpointTool('delete', 'Remove only the specified HTTP operation.', {});
 
 function componentTool(kind, action, description, inputSchema) {
-  const section = kind + 's';
+  const section = kind === 'requestBody' ? 'requestBodies' : kind + 's';
+  const toolName = kind === 'requestBody' ? 'request_body' : kind;
   const label = kind[0].toUpperCase() + kind.slice(1);
-  server.registerTool(action + '_' + kind, {
+  server.registerTool(action + '_' + toolName, {
     description,
     annotations: { readOnlyHint: false, destructiveHint: action !== 'add', openWorldHint: false },
     inputSchema: {
@@ -165,5 +166,9 @@ componentTool('parameter', 'delete', 'Remove an unused reusable parameter by com
 componentTool('response', 'add', 'Create a reusable OpenAPI response by component name, not HTTP status code.', { response: fields });
 componentTool('response', 'update', 'Replace supplied top-level response fields. Null removes a field. Supply complete nested fields.', { changes: fields });
 componentTool('response', 'delete', 'Remove an unused reusable response by component name.', {});
+
+componentTool('requestBody', 'add', 'Create a reusable OpenAPI request body under components.requestBodies. Include content in requestBody.', { requestBody: fields });
+componentTool('requestBody', 'update', 'Update top-level request body fields. Null removes a field. Supply the entire content map when changing it.', { changes: fields });
+componentTool('requestBody', 'delete', 'Remove an unused reusable request body by component name.', {});
 
 await server.connect(new StdioServerTransport());

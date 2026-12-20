@@ -218,3 +218,44 @@ test('Swagger Editor follows reusable response edits in an expanded operation', 
   await editor.getByText(/listProjects/).first().waitFor();
   await description('Project list');
 });
+
+test('Swagger Editor follows reusable request body edits without reloading', async t => {
+  const { base, client } = await workspace(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1280 } });
+  page.setDefaultTimeout(12000);
+  await page.goto(base);
+  await page.getByRole('heading', { name: /Workspace Catalog/ }).waitFor();
+  const edit = await revisionClient(client);
+  const name = 'ProjectInput';
+  const editor = page.locator('.ace_content');
+  const key = editor.getByText(/ProjectInput/).first();
+  const endpoint = { path: '/projects', method: 'POST' };
+  const requestBody = {
+    description: 'Initial payload',
+    content: { 'application/json': { schema: { type: 'string' } } }
+  };
+  await edit('add_request_body', { name, requestBody });
+  await key.waitFor();
+  await edit('add_endpoint', { ...endpoint, operation: {
+    summary: 'Create project',
+    operationId: 'createProject',
+    requestBody: { $ref: '#/components/requestBodies/ProjectInput' },
+    responses: { '201': { description: 'Project created' } }
+  } });
+  await page.getByRole('button', { name: 'POST /projects Create project', exact: true }).click();
+  const preview = page.locator('.swagger-ui .opblock-post');
+  const text = value => preview.getByText(value, { exact: true });
+  await text('Initial payload').waitFor();
+  await edit('update_request_body', { name, changes: { description: 'Updated payload', required: true } });
+  await editor.getByText(/Updated payload/).first().waitFor();
+  await text('Updated payload').waitFor();
+  await edit('update_endpoint', { ...endpoint, changes: { requestBody: null } });
+  await text('Updated payload').waitFor({ state: 'detached' });
+  await text('Project created').waitFor();
+  await edit('delete_request_body', { name });
+  await key.waitFor({ state: 'detached' });
+  await editor.getByText(/createProject/).first().waitFor();
+  await text('Project created').waitFor();
+});
