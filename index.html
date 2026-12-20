@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>API Design Workspace</title>
+<link rel="stylesheet" href="/swagger-editor.css">
+<style>
+  body { margin: 0; font: 12px sans-serif }
+  .Pane2 { overflow-y: auto }
+</style>
+<div id="swagger-editor"></div>
+<script src="/swagger-editor-bundle.js"></script>
+<script src="/swagger-editor-standalone-preset.js"></script>
+<script>
+  SwaggerEditorBundle({
+    dom_id: '#swagger-editor',
+    layout: 'StandaloneLayout',
+    presets: [SwaggerEditorStandalonePreset],
+    url: '/openapi.yaml',
+    validatorUrl: null,
+    queryConfigEnabled: false
+  })
+</script>
+</html>
