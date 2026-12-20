@@ -1,28 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { app } from './gui.js';
+import { workspace } from './fixture.js';
 
-test('GUI and MCP share a valid contract', async t => {
-  const http = app.listen(0, '127.0.0.1');
-  t.after(() => http.close());
-  await once(http, 'listening');
-  const base = 'http://127.0.0.1:' + http.address().port;
-  assert.match(await (await fetch(base)).text(), /url: '\/openapi.yaml'/);
-  const yaml = await (await fetch(base + '/openapi.yaml')).text();
-
-  const client = new Client({ name: 'test', version: '1' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: ['server.js'] }));
-  t.after(() => client.close());
-  async function call(name) {
-    const result = await client.callTool({ name, arguments: {} });
-    assert.ok(!result.isError, result.content[0].text);
-    return result.content[0].text;
-  }
+test('reject unsafe writes and refresh all MCP tools after saving', async t => {
+  const { base, call } = await workspace(t);
+  const url = base + '/openapi.yaml';
+  const response = await fetch(url);
+  const yaml = await response.text();
   assert.equal(await call('read_openapi'), yaml);
-  assert.match(await call('validate_openapi'), / OK$/);
+  const edit = yaml.replace('/projects:', '/designs:').replace('Workspace Catalog', 'New title');
+  const headers = { origin: base, 'if-match': response.headers.get('etag') };
+  const put = (body, options = headers) => fetch(url, { method: 'PUT', headers: options, body });
+  assert.equal((await put(edit, { origin: base })).status, 428);
+  assert.equal((await put(edit, { ...headers, origin: 'https://example.org' })).status, 403);
+  assert.equal((await put('openapi: [')).status, 422);
+  assert.equal((await put('openapi: 3.0.3')).status, 422);
+  assert.equal(await call('read_openapi'), yaml);
+  const saved = await put(edit);
+  assert.equal(saved.status, 204);
+  assert.equal((await put(yaml)).status, 412);
+  assert.equal(await call('read_openapi'), edit);
+  assert.match(await call('validate_openapi'), /New title .* OK$/);
   assert.ok(JSON.parse(await call('list_operations')).some(op =>
-    op.method === 'GET' && op.path === '/projects' && op.operationId === 'listProjects'));
+    op.method === 'GET' && op.path === '/designs' && op.operationId === 'listProjects'));
+  assert.equal((await put(yaml, { ...headers, 'if-match': saved.headers.get('etag') })).status, 204);
 });
