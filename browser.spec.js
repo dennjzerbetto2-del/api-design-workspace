@@ -337,3 +337,39 @@ test('Swagger Editor follows reusable examples in an expanded JSON response', as
   await editor.getByText(/listProjects/).first().waitFor();
   await sample('Fallback').waitFor();
 });
+
+test('Swagger Editor synchronizes security schemes in Authorize without a reload', async t => {
+  const { base, client } = await workspace(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1280 } });
+  page.setDefaultTimeout(12000);
+  await page.goto(base);
+  const operation = page.getByRole('button', { name: 'GET /projects List design projects', exact: true });
+  await operation.waitFor();
+  const edit = await revisionClient(client);
+  const name = 'ProjectKey';
+  const editor = page.locator('.ace_content');
+  const key = editor.getByText(/ProjectKey/).first();
+  const authorize = page.locator('.swagger-ui .auth-wrapper button.authorize');
+  const dialog = page.locator('.swagger-ui .dialog-ux');
+  async function checkHeader(header) {
+    await authorize.click();
+    await dialog.getByText(/ProjectKey/).first().waitFor();
+    await dialog.getByText(header, { exact: true }).first().waitFor();
+    await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+    await dialog.waitFor({ state: 'hidden' });
+  }
+  await edit('add_security_scheme', {
+    name, securityScheme: { type: 'apiKey', in: 'header', name: 'X-Project-Key' }
+  });
+  await key.waitFor();
+  await checkHeader('X-Project-Key');
+  await edit('update_security_scheme', { name, changes: { name: 'X-Updated-Key' } });
+  await editor.getByText(/X-Updated-Key/).first().waitFor();
+  await checkHeader('X-Updated-Key');
+  await edit('delete_security_scheme', { name });
+  await key.waitFor({ state: 'detached' });
+  await authorize.waitFor({ state: 'hidden' });
+  await operation.waitFor();
+});

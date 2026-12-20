@@ -286,3 +286,34 @@ test('example edits preserve sibling components and reject invalid or stale writ
   assert.match(final, /Project result/);
   assert.match(await call('list_operations'), /listProjects/);
 });
+
+test('security schemes respect global and operation requirements and stale revisions', async t => {
+  const { client, call } = await workspace(t);
+  const edit = await revisionClient(client);
+  const name = 'Project.Key';
+  const securityScheme = { type: 'apiKey', in: 'header', name: 'X-Project-Key' };
+  const stale = await edit('add_security_scheme', { name, securityScheme });
+  await edit('add_security_scheme', { name: 'Bearer', securityScheme: { type: 'http', scheme: 'bearer' } });
+  const endpoint = { path: '/projects', method: 'GET' };
+  await edit('update_endpoint', { ...endpoint, changes: { security: [{}, { [name]: [], Bearer: [] }] } });
+  const before = await call('read_openapi');
+  await assert.rejects(edit('add_security_scheme', { name, securityScheme }), /already exists/);
+  await assert.rejects(edit('delete_security_scheme', { name: 'Missing' }), /not found/);
+  await assert.rejects(edit('delete_security_scheme', { name, revision: stale }), /conflict/);
+  await assert.rejects(edit('update_security_scheme', { name, changes: { in: null } }), /Invalid OpenAPI/);
+  await assert.rejects(edit('delete_security_scheme', { name }), /security scheme/);
+  assert.equal(await call('read_openapi'), before);
+  await edit('update_security_scheme', { name, changes: { name: 'X-Updated-Key' } });
+  await edit('update_endpoint', { ...endpoint, changes: { security: [] } });
+  const updated = await call('read_openapi');
+  assert.match(updated, /X-Updated-Key/);
+  assert.match(updated, /type: apiKey/);
+  await edit('save_openapi', { yaml: updated + '\nsecurity:\n  - Project.Key: []\n' });
+  await assert.rejects(edit('delete_security_scheme', { name }), /security scheme/);
+  await edit('save_openapi', { yaml: updated });
+  await edit('delete_security_scheme', { name });
+  assert.match(await call('read_openapi'), /scheme: bearer/);
+  await edit('delete_security_scheme', { name: 'Bearer' });
+  assert.doesNotMatch(await call('read_openapi'), /securitySchemes:/);
+  assert.match(await call('list_operations'), /listProjects/);
+});
