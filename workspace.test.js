@@ -143,3 +143,40 @@ test('reusable parameter edits respect references, revisions and sibling compone
   assert.match(final, /Result:/);
   assert.match(final, /listProjects/);
 });
+
+test('response edits validate references, revisions and preserve other components', async t => {
+  const { client, call } = await workspace(t);
+  const edit = await revisionClient(client);
+  const name = 'Project.Error';
+  const response = {
+    description: 'Unavailable',
+    content: { 'application/json': { schema: { type: 'string' } } },
+    headers: { 'Retry-After': { schema: { type: 'integer' } } }
+  };
+  const stale = await edit('add_response', { name, response });
+  await edit('add_response', { name: 'Empty', response: { description: 'No content' } });
+  await edit('add_schema', { name: 'Project', schema: { type: 'object' } });
+  const endpoint = { path: '/projects', method: 'GET' };
+  const responses = { '503': { $ref: '#/components/responses/Project.Error' } };
+  await edit('update_endpoint', { ...endpoint, changes: { responses } });
+  const before = await call('read_openapi');
+  await assert.rejects(edit('add_response', { name, response }), /Response already exists/);
+  await assert.rejects(edit('delete_response', { name: 'Missing' }), /Response not found/);
+  await assert.rejects(edit('delete_response', { name, revision: stale }), /conflict/);
+  await assert.rejects(edit('delete_response', { name }), /Invalid OpenAPI/);
+  await assert.rejects(edit('update_response', { name, changes: { description: null } }), /Invalid OpenAPI/);
+  assert.equal(await call('read_openapi'), before);
+  await edit('update_response', { name, changes: { description: 'Retry later', headers: null } });
+  const updated = await call('read_openapi');
+  assert.match(updated, /Retry later/);
+  assert.match(updated, /application\/json/);
+  assert.doesNotMatch(updated, /Retry-After/);
+  await edit('update_endpoint', { ...endpoint, changes: { responses: { '200': { description: 'OK' } } } });
+  await edit('delete_response', { name });
+  assert.match(await call('read_openapi'), /No content/);
+  await edit('delete_response', { name: 'Empty' });
+  const final = await call('read_openapi');
+  assert.match(final, /Project:/);
+  assert.doesNotMatch(final, /No content|Retry later/);
+  assert.match(await call('list_operations'), /listProjects/);
+});

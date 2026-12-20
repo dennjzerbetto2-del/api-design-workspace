@@ -166,3 +166,35 @@ e la descrizione nell'anteprima delle operazioni che lo usano.
   schema vengono sostituiti per intero.
 - `delete_parameter` riceve name e revision. Rimuovi prima i riferimenti
   al componente. Se la validazione fallisce il file resta invariato.
+
+## Risposte riutilizzabili in components/responses via MCP
+
+Riavvia il server dopo l'aggiornamento. Passa a ogni chiamata la
+`revision` di read_openapi o dell'ultima scrittura riuscita. Il campo
+`name` identifica la risposta riutilizzabile. Il codice HTTP si assegna
+nell'operazione che la usa.
+
+Per creare una risposta con `add_response`, sostituisci il segnaposto
+con la revisione corrente.
+
+```json
+{
+  "name": "ServiceError",
+  "revision": "<revision>",
+  "response": { "description": "Service unavailable" }
+}
+```
+
+Per collegarla a un endpoint, usa `update_endpoint` e aggiungi
+`"503": {"$ref": "#/components/responses/ServiceError"}` a
+`changes.responses`, includendo anche tutte le risposte da conservare.
+
+- `update_response` riceve name, revision e changes, ad esempio
+  `{"description":"Retry later","headers":null}`. I campi omessi restano
+  invariati. Null rimuove un campo. Se modifichi content o headers, invia
+  l'intero oggetto per quel campo.
+- `delete_response` riceve name e revision. Prima di eliminare una risposta
+  rimuovi i riferimenti locali. Se la validazione fallisce il file resta invariato.
+
+La GUI mostra il componente nello YAML e aggiorna la descrizione nelle
+operazioni che lo usano, anche se il pannello è già aperto.
