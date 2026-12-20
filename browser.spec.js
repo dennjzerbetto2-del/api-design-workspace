@@ -15,7 +15,7 @@ test('Swagger Editor previews and exports edits', { timeout: 60000 }, async t =>
   page.setDefaultTimeout(10000);
   await page.goto('http://127.0.0.1:' + http.address().port);
   await page.getByRole('heading', { name: /Workspace Catalog/ }).waitFor();
-  await page.getByRole('button', { name: /GET .*projects List design projects/ }).click();
+  await page.getByRole('button', { name: 'GET /projects List design projects', exact: true }).click();
   await page.locator('.swagger-ui pre').filter({ hasText: 'Inventory' }).first().waitFor();
 
   const editor = page.locator('.ace_content');
@@ -24,7 +24,7 @@ test('Swagger Editor previews and exports edits', { timeout: 60000 }, async t =>
   const yaml = await readFile('openapi.yaml', 'utf8');
   await page.keyboard.insertText(yaml.replace('Workspace Catalog', 'Catalog QA'));
   await page.getByRole('heading', { name: /Catalog QA/ }).waitFor();
-  await page.getByText('File', { exact: true }).click();
+  await page.getByText(/^File/).click();
   const pending = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Save as YAML' }).click();
   const download = await pending;
