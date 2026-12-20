@@ -42,3 +42,35 @@ test('MCP validates edits and rejects stale revisions', async t => {
   assert.equal(await (await fetch(base + '/openapi.yaml')).text(), edit);
   assert.match(await call('list_operations'), /designs/);
 });
+
+test('endpoint tools preserve sibling operations and reject invalid edits', async t => {
+  const { client, call } = await workspace(t);
+  const read = await client.callTool({ name: 'read_openapi' });
+  const initial = read.structuredContent.revision;
+  let revision = initial;
+  async function edit(action, args = {}) {
+    const result = await client.callTool({
+      name: action + '_endpoint',
+      arguments: { path: '/projects', method: 'POST', revision, ...args }
+    });
+    if (result.isError) throw Error(result.content[0].text);
+    revision = result.structuredContent.revision;
+  }
+  const operation = { summary: 'Create', operationId: 'createProject', responses: { '201': { description: 'Created' } } };
+  await edit('add', { operation });
+  const before = await call('read_openapi');
+  await assert.rejects(edit('add', { operation }), /already exists/);
+  await assert.rejects(edit('delete', { revision: initial }), /conflict/);
+  await assert.rejects(edit('delete', { method: 'put' }), /not found/);
+  await assert.rejects(edit('update', { changes: { responses: null } }), /Invalid OpenAPI/);
+  assert.equal(await call('read_openapi'), before);
+  await edit('update', { changes: { summary: null, description: 'New project' } });
+  const text = await call('read_openapi');
+  assert.match(text, /New project/);
+  assert.doesNotMatch(text, /summary: Create/);
+  assert.match(text, /createProject/);
+  await edit('delete');
+  assert.deepEqual(JSON.parse(await call('list_operations')), [
+    { method: 'GET', path: '/projects', operationId: 'listProjects' }
+  ]);
+});

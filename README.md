@@ -68,3 +68,37 @@ modifiche locali conserva la bozza e mostra un avviso. Altrimenti aggiorna
 editor e anteprima. I salvataggi da GUI e MCP condividono openapi.yaml.lock.
 Dopo un arresto anomalo, verifica che il processo indicato nel file di lock
 sia terminato prima di rimuovere un lock residuo.
+
+## Singoli endpoint via MCP
+
+Riavvia il server dopo l'aggiornamento. Passa a ogni strumento il percorso
+`path`, il metodo HTTP `method` e la `revision` di read_openapi o dell'ultima
+scrittura riuscita. Non occorre trasmettere il documento completo.
+
+| Strumento | Argomenti aggiuntivi | Effetto |
+| --- | --- | --- |
+| add_endpoint | `operation` | Crea una nuova operazione, rifiutando i duplicati |
+| update_endpoint | `changes` | Sostituisce solo i campi indicati. Un valore null elimina il campo |
+| delete_endpoint | Nessuno | Rimuove il metodo e, se vuoto, il percorso |
+
+Per esempio, per aggiungere un controllo di stato usa add_endpoint con
+questi argomenti, sostituendo il segnaposto con la revisione corrente.
+
+```json
+{
+  "path": "/health",
+  "method": "GET",
+  "revision": "<revision>",
+  "operation": {
+    "summary": "Check health",
+    "responses": { "200": { "description": "Healthy" } }
+  }
+}
+```
+
+Per rinominarne la descrizione breve usa update_endpoint con gli stessi
+path e method, la nuova revision e `"changes": {"summary": "Service status"}`.
+Gli oggetti annidati come responses vengono sostituiti per intero se forniti.
+Sono supportati percorsi definiti direttamente in paths, senza riferimenti
+a Path Item. Il server modifica l'albero YAML, valida e salva atomicamente
+il file. La serializzazione può normalizzare la formattazione.

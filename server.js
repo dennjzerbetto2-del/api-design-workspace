@@ -1,3 +1,4 @@
+import { parseDocument, isMap } from 'yaml';
 import { z } from 'zod';
 import { revision, saveContract } from './contract.js';
 import { fileURLToPath } from 'node:url';
@@ -48,12 +49,68 @@ tool('validate_openapi', 'Validate the saved single-file contract', async () => 
 
 tool('list_operations', 'List HTTP methods, paths and operation IDs', async () => {
   const api = await SwaggerParser.parse(fileURLToPath(file));
-  const methods = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
   return JSON.stringify(Object.entries(api.paths).flatMap(([path, item]) =>
     methods.filter(method => item[method]).map(method => ({
       method: method.toUpperCase(), path, operationId: item[method].operationId
     }))
   ));
 });
+
+const methods = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
+const target = {
+  path: z.string().regex(/^\/[^?#\s]*$/).describe('OpenAPI path, e.g. /projects/{id}'),
+  method: z.enum([...methods, ...methods.map(m => m.toUpperCase())]),
+  revision: z.string().regex(/^[a-f0-9]{64}$/).describe('Revision from read_openapi or the last edit')
+};
+const fields = z.record(z.string(), z.json());
+
+function endpointTool(action, description, inputSchema) {
+  server.registerTool(action + '_endpoint', {
+    description,
+    annotations: { readOnlyHint: false, destructiveHint: action !== 'add', openWorldHint: false },
+    inputSchema: { ...target, ...inputSchema }
+  }, async ({ path, method, revision: expected, operation, changes }) => {
+    const source = await readFile(file, 'utf8');
+    const tag = revision(source);
+    if (tag !== '"' + expected + '"') throw Error('Revision conflict. Read the file again.');
+    const doc = parseDocument(source);
+    if (doc.errors.length) throw doc.errors[0];
+    const parent = ['paths', path];
+    const key = [...parent, method.toLowerCase()];
+    const item = doc.getIn(parent);
+    if (item !== undefined && (!isMap(item) || item.has('$ref'))) {
+      throw Error('Only inline path items are supported');
+    }
+    const exists = doc.hasIn(key);
+    if (action === 'add') {
+      if (exists) throw Error('Endpoint already exists');
+      doc.setIn(key, doc.createNode(operation));
+    } else {
+      if (!exists) throw Error('Endpoint not found');
+      if (action === 'delete') {
+        doc.deleteIn(key);
+        if (!item.items.length) doc.deleteIn(parent);
+      } else {
+        const node = doc.getIn(key);
+        if (!isMap(node)) throw Error('Expected an inline operation');
+        if (!Object.keys(changes).length) throw Error('Provide at least one field');
+        for (const [field, value] of Object.entries(changes)) {
+          if (value === null) node.delete(field);
+          else node.set(field, doc.createNode(value));
+        }
+      }
+    }
+    const text = doc.toString({ lineWidth: 0 });
+    const saved = await saveContract(fileURLToPath(file), text, tag);
+    return {
+      content: [{ type: 'text', text: 'Saved ' + method.toUpperCase() + ' ' + path + ' ' + saved }],
+      structuredContent: { revision: saved.slice(1, -1) }
+    };
+  });
+}
+
+endpointTool('add', 'Create a new operation with its complete OpenAPI operation object.', { operation: fields });
+endpointTool('update', 'Replace supplied top-level operation fields. Null removes a field. Nested objects replace the whole field.', { changes: fields });
+endpointTool('delete', 'Remove only the specified HTTP operation.', {});
 
 await server.connect(new StdioServerTransport());

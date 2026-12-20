@@ -66,3 +66,35 @@ test('live MCP updates refresh Swagger Editor without replacing drafts', async t
   await page.getByText(/File modificato altrove/).waitFor();
   assert.equal(await call('read_openapi'), remote);
 });
+
+test('Swagger Editor follows MCP endpoint creation, update and deletion', async t => {
+  const { base, client, call } = await workspace(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  await page.goto(base);
+  const button = name => page.getByRole('button', { name, exact: true });
+  const projects = button('GET /projects List design projects');
+  await projects.waitFor();
+  const read = await client.callTool({ name: 'read_openapi' });
+  let revision = read.structuredContent.revision;
+  async function edit(name, args = {}) {
+    const result = await client.callTool({
+      name, arguments: { path: '/health', method: 'get', revision, ...args }
+    });
+    assert.ok(!result.isError, result.content[0].text);
+    revision = result.structuredContent.revision;
+  }
+  await edit('add_endpoint', { operation: {
+    summary: 'Check health', responses: { '200': { description: 'Healthy' } }
+  } });
+  await button('GET /health Check health').waitFor();
+  await edit('update_endpoint', { changes: { summary: 'Service status' } });
+  const updated = button('GET /health Service status');
+  await updated.waitFor();
+  await edit('delete_endpoint');
+  await updated.waitFor({ state: 'detached' });
+  await projects.waitFor();
+  assert.doesNotMatch(await call('read_openapi'), /health/);
+});
