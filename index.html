@@ -27,23 +27,23 @@
   let source = await response.text()
   // Swagger clears resolved references on edits but an already expanded
   // operation normally requests them only when reopened.
-  function refreshParameters() {
+  function refreshOperationReferences() {
     return {
       statePlugins: {
         spec: {
           wrapActions: {
             updateJsonSpec: (original, { specActions, specSelectors }) => spec => {
-              const previous = specSelectors.specJson().get("paths")
-              const result = original(spec)
+              const refresh = []
               for (const [path, item] of Object.entries(spec?.paths ?? {})) {
                 for (const method of ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']) {
-                  const old = previous?.get?.(path)
-                  if (item?.[method] && (item.parameters || item[method].parameters ||
-                      old?.getIn?.([method, "parameters"]) || old?.get?.("parameters"))) {
-                    specActions.requestResolvedSubtree(['paths', path, method])
+                  const key = ['paths', path, method]
+                  if (item?.[method] && specSelectors.specResolvedSubtree(key)) {
+                    refresh.push(key)
                   }
                 }
               }
+              const result = original(spec)
+              for (const key of refresh) specActions.requestResolvedSubtree(key)
               return result
             }
           }
@@ -53,7 +53,7 @@
   }
 
   const editor = SwaggerEditorBundle({
-    plugins: [refreshParameters],
+    plugins: [refreshOperationReferences],
     dom_id: '#swagger-editor',
     layout: 'StandaloneLayout',
     presets: [SwaggerEditorStandalonePreset],

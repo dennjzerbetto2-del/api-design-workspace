@@ -124,7 +124,7 @@ endpointTool('delete', 'Remove only the specified HTTP operation.', {});
 
 function componentTool(kind, action, description, inputSchema) {
   const section = kind + 's';
-  const label = kind === 'schema' ? 'Schema' : 'Parameter';
+  const label = kind[0].toUpperCase() + kind.slice(1);
   server.registerTool(action + '_' + kind, {
     description,
     annotations: { readOnlyHint: false, destructiveHint: action !== 'add', openWorldHint: false },
@@ -161,5 +161,9 @@ componentTool('schema', 'delete', 'Remove a schema if the resulting OpenAPI docu
 componentTool('parameter', 'add', 'Create a reusable parameter. name is the component key, parameter.name is the HTTP parameter name.', { parameter: fields });
 componentTool('parameter', 'update', 'Update top-level parameter fields by component key. Null removes a field. Nested objects replace the whole field.', { changes: fields });
 componentTool('parameter', 'delete', 'Remove an unused reusable parameter by component key.', {});
+
+componentTool('response', 'add', 'Create a reusable OpenAPI response by component name, not HTTP status code.', { response: fields });
+componentTool('response', 'update', 'Replace supplied top-level response fields. Null removes a field. Supply complete nested fields.', { changes: fields });
+componentTool('response', 'delete', 'Remove an unused reusable response by component name.', {});
 
 await server.connect(new StdioServerTransport());
