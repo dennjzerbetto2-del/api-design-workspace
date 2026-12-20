@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
-import { workspace } from './fixture.js';
+import { workspace, revisionClient } from './fixture.js';
 
 test('Swagger Editor previews, saves and exports edits', { timeout: 60000 }, async t => {
   const { base, file, call } = await workspace(t);
@@ -146,4 +146,39 @@ test('Swagger Editor follows MCP schema edits without a reload', async t => {
   await edit('delete');
   await title.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'GET /projects List design projects', exact: true }).waitFor();
+});
+
+test('Swagger Editor synchronizes reusable parameters and their operation preview', async t => {
+  const { base, client } = await workspace(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  // Keep the entire fixture visible in the virtualized YAML editor.
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1280 } });
+  page.setDefaultTimeout(12000);
+  await page.goto(base);
+  const operation = page.getByRole('button', { name: 'GET /projects List design projects', exact: true });
+  await operation.waitFor();
+  const edit = await revisionClient(client);
+  const name = 'PageLimit';
+  const parameter = { name: 'limit', in: 'query', description: 'Page size', schema: { type: 'integer' } };
+  const editor = page.locator('.ace_content');
+  const key = editor.getByText(/PageLimit/).first();
+  const endpoint = { path: '/projects', method: 'GET' };
+  await edit('add_parameter', { name, parameter });
+  await key.waitFor();
+  const parameters = [{ $ref: '#/components/parameters/PageLimit' }];
+  await edit('update_endpoint', { ...endpoint, changes: { parameters } });
+  await editor.getByText(/components\/parameters\/PageLimit/).first().waitFor();
+  await operation.click();
+  const preview = page.locator('.swagger-ui .opblock');
+  await preview.getByText('Page size', { exact: true }).waitFor();
+  await edit('update_parameter', { name, changes: { description: 'Maximum items' } });
+  await editor.getByText(/Maximum items/).first().waitFor();
+  await preview.getByText('Maximum items', { exact: true }).waitFor();
+  await edit('update_endpoint', { ...endpoint, changes: { parameters: null } });
+  await preview.getByText('No parameters', { exact: true }).waitFor();
+  await edit('delete_parameter', { name });
+  await key.waitFor({ state: 'detached' });
+  await editor.getByText(/listProjects/).first().waitFor();
+  await operation.waitFor();
 });

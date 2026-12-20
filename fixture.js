@@ -28,3 +28,14 @@ export async function workspace(t) {
   }
   return { base, file, call, client };
 }
+
+export async function revisionClient(client) {
+  const read = await client.callTool({ name: 'read_openapi' });
+  let revision = read.structuredContent.revision;
+  return async (name, args) => {
+    const result = await client.callTool({ name, arguments: { revision, ...args } });
+    if (result.isError) throw Error(result.content[0].text);
+    revision = result.structuredContent.revision;
+    return revision;
+  };
+}
