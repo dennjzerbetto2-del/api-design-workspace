@@ -64,53 +64,96 @@ const target = {
 };
 const fields = z.record(z.string(), z.json());
 
+async function editContract(expected, label, apply) {
+  const source = await readFile(file, 'utf8');
+  const tag = revision(source);
+  if (tag !== '"' + expected + '"') throw Error('Revision conflict. Read the file again.');
+  const doc = parseDocument(source);
+  if (doc.errors.length) throw doc.errors[0];
+  apply(doc);
+  const text = doc.toString({ lineWidth: 0 });
+  const saved = await saveContract(fileURLToPath(file), text, tag);
+  return {
+    content: [{ type: 'text', text: 'Saved ' + label + ' ' + saved }],
+    structuredContent: { revision: saved.slice(1, -1) }
+  };
+}
+
+function updateFields(doc, key, changes) {
+  const node = doc.getIn(key);
+  if (!isMap(node)) throw Error('Expected an inline object');
+  if (!Object.keys(changes).length) throw Error('Provide at least one field');
+  for (const [field, value] of Object.entries(changes)) {
+    if (value === null) node.delete(field);
+    else node.set(field, doc.createNode(value));
+  }
+}
+
 function endpointTool(action, description, inputSchema) {
   server.registerTool(action + '_endpoint', {
     description,
     annotations: { readOnlyHint: false, destructiveHint: action !== 'add', openWorldHint: false },
     inputSchema: { ...target, ...inputSchema }
-  }, async ({ path, method, revision: expected, operation, changes }) => {
-    const source = await readFile(file, 'utf8');
-    const tag = revision(source);
-    if (tag !== '"' + expected + '"') throw Error('Revision conflict. Read the file again.');
-    const doc = parseDocument(source);
-    if (doc.errors.length) throw doc.errors[0];
-    const parent = ['paths', path];
-    const key = [...parent, method.toLowerCase()];
-    const item = doc.getIn(parent);
-    if (item !== undefined && (!isMap(item) || item.has('$ref'))) {
-      throw Error('Only inline path items are supported');
-    }
-    const exists = doc.hasIn(key);
-    if (action === 'add') {
-      if (exists) throw Error('Endpoint already exists');
-      doc.setIn(key, doc.createNode(operation));
-    } else {
-      if (!exists) throw Error('Endpoint not found');
-      if (action === 'delete') {
-        doc.deleteIn(key);
-        if (!item.items.length) doc.deleteIn(parent);
+  }, async ({ path, method, revision: expected, operation, changes }) =>
+    editContract(expected, method.toUpperCase() + ' ' + path, doc => {
+      const parent = ['paths', path];
+      const key = [...parent, method.toLowerCase()];
+      const item = doc.getIn(parent);
+      if (item !== undefined && (!isMap(item) || item.has('$ref'))) {
+        throw Error('Only inline path items are supported');
+      }
+      const exists = doc.hasIn(key);
+      if (action === 'add') {
+        if (exists) throw Error('Endpoint already exists');
+        doc.setIn(key, doc.createNode(operation));
       } else {
-        const node = doc.getIn(key);
-        if (!isMap(node)) throw Error('Expected an inline operation');
-        if (!Object.keys(changes).length) throw Error('Provide at least one field');
-        for (const [field, value] of Object.entries(changes)) {
-          if (value === null) node.delete(field);
-          else node.set(field, doc.createNode(value));
+        if (!exists) throw Error('Endpoint not found');
+        if (action === 'delete') {
+          doc.deleteIn(key);
+          if (!item.items.length) doc.deleteIn(parent);
+        } else {
+          updateFields(doc, key, changes);
         }
       }
-    }
-    const text = doc.toString({ lineWidth: 0 });
-    const saved = await saveContract(fileURLToPath(file), text, tag);
-    return {
-      content: [{ type: 'text', text: 'Saved ' + method.toUpperCase() + ' ' + path + ' ' + saved }],
-      structuredContent: { revision: saved.slice(1, -1) }
-    };
-  });
+    }));
 }
 
 endpointTool('add', 'Create a new operation with its complete OpenAPI operation object.', { operation: fields });
 endpointTool('update', 'Replace supplied top-level operation fields. Null removes a field. Nested objects replace the whole field.', { changes: fields });
 endpointTool('delete', 'Remove only the specified HTTP operation.', {});
+
+function schemaTool(action, description, inputSchema) {
+  server.registerTool(action + '_schema', {
+    description,
+    annotations: { readOnlyHint: false, destructiveHint: action !== 'add', openWorldHint: false },
+    inputSchema: {
+      name: z.string().regex(/^[a-zA-Z0-9._-]+$/).describe('Key under components.schemas'),
+      revision: target.revision,
+      ...inputSchema
+    }
+  }, async ({ name, revision: expected, schema, changes }) =>
+    editContract(expected, 'schema ' + name, doc => {
+      const key = ['components', 'schemas', name];
+      if (action === 'add') {
+        if (doc.hasIn(key)) throw Error('Schema already exists');
+        doc.setIn(key, doc.createNode(schema));
+        return;
+      }
+      if (!doc.hasIn(key)) throw Error('Schema not found');
+      if (action === 'update') {
+        updateFields(doc, key, changes);
+      } else {
+        doc.deleteIn(key);
+        // Keep sibling schemas and other component categories intact.
+        for (const parent of [['components', 'schemas'], ['components']]) {
+          if (!doc.getIn(parent).items.length) doc.deleteIn(parent);
+        }
+      }
+    }));
+}
+
+schemaTool('add', 'Create a named OpenAPI schema under components.schemas.', { schema: fields });
+schemaTool('update', 'Replace provided top-level schema fields. Null removes a field. Supply complete nested fields.', { changes: fields });
+schemaTool('delete', 'Remove a schema if the resulting OpenAPI document remains valid.', {});
 
 await server.connect(new StdioServerTransport());
