@@ -303,3 +303,38 @@ includi tutte le risposte da conservare in changes.responses.
   rimuovi i riferimenti locali. Se la validazione fallisce il file resta invariato.
 
 La GUI aggiorna lo YAML e il valore JSON nell'anteprima della risposta aperta.
+
+## Schemi di sicurezza in components/securitySchemes via MCP
+
+Riavvia il server dopo l'aggiornamento. Passa a ogni chiamata il nome
+del componente in `name` e la `revision` di read_openapi o dell'ultima
+scrittura riuscita. Configura solo la definizione, senza chiavi o token reali.
+
+Per creare uno schema con `add_security_scheme`, sostituisci il segnaposto
+con la revisione corrente.
+
+```json
+{
+  "name": "ProjectKey",
+  "revision": "<revision>",
+  "securityScheme": {
+    "type": "apiKey",
+    "in": "header",
+    "name": "X-Project-Key"
+  }
+}
+```
+
+Swagger Editor mostra la definizione in **Authorize**. Crearla non modifica
+i requisiti delle operazioni. Per richiedere lo schema su un endpoint puoi
+usare update_endpoint con `"changes":{"security":[{"ProjectKey":[]}]}`.
+Questo sostituisce tutti i requisiti dell'operazione. La POC descrive
+il contratto e non implementa l'autenticazione del backend.
+
+- `update_security_scheme` riceve name, revision e changes, ad esempio
+  `{"name":"X-Updated-Key"}` cambia il nome dell'header HTTP. Il componente
+  resta ProjectKey. Null rimuove un campo. Invia gli oggetti annidati
+  come flows per intero.
+- `delete_security_scheme` riceve name e revision. Prima di eliminarlo,
+  aggiorna i requisiti security globali e delle operazioni che lo usano.
+  Il salvataggio rifiuta i riferimenti a schemi mancanti.

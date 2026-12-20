@@ -124,7 +124,7 @@ endpointTool('delete', 'Remove only the specified HTTP operation.', {});
 
 function componentTool(kind, action, description, inputSchema) {
   const section = kind === 'requestBody' ? 'requestBodies' : kind + 's';
-  const toolName = kind === 'requestBody' ? 'request_body' : kind;
+  const toolName = kind.replace(/[A-Z]/g, letter => '_' + letter.toLowerCase());
   const label = kind[0].toUpperCase() + kind.slice(1);
   server.registerTool(action + '_' + toolName, {
     description,
@@ -178,5 +178,9 @@ componentTool('header', 'delete', 'Remove an unused reusable header by component
 componentTool('example', 'add', 'Create a reusable OpenAPI Example Object under components.examples with value or externalValue.', { example: fields });
 componentTool('example', 'update', 'Replace provided top-level example fields. Supply the entire value. Null removes a field.', { changes: fields });
 componentTool('example', 'delete', 'Remove an unused reusable example by component name.', {});
+
+componentTool('securityScheme', 'add', 'Define a reusable security scheme without credentials. This does not apply it to operations.', { securityScheme: fields });
+componentTool('securityScheme', 'update', 'Update top-level security scheme fields. Null removes a field. Supply complete nested fields.', { changes: fields });
+componentTool('securityScheme', 'delete', 'Remove an unused security scheme by component name.', {});
 
 await server.connect(new StdioServerTransport());
