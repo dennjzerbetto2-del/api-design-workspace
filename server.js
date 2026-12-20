@@ -171,4 +171,8 @@ componentTool('requestBody', 'add', 'Create a reusable OpenAPI request body unde
 componentTool('requestBody', 'update', 'Update top-level request body fields. Null removes a field. Supply the entire content map when changing it.', { changes: fields });
 componentTool('requestBody', 'delete', 'Remove an unused reusable request body by component name.', {});
 
+componentTool('header', 'add', 'Create a reusable OpenAPI header under components.headers. The HTTP name belongs in the response headers map.', { header: fields });
+componentTool('header', 'update', 'Replace supplied top-level header fields. Null removes a field. Supply complete nested fields.', { changes: fields });
+componentTool('header', 'delete', 'Remove an unused reusable header by component name.', {});
+
 await server.connect(new StdioServerTransport());

@@ -235,3 +235,38 @@ L'anteprima dell'operazione mostra il contenuto del componente.
 - `delete_request_body` riceve name e revision. Prima di eliminarlo rimuovi
   i riferimenti dalle operazioni, ad esempio con `update_endpoint` e
   `"changes":{"requestBody":null}`. Se la validazione fallisce il file resta invariato.
+
+## Header riutilizzabili in components/headers via MCP
+
+Riavvia il server dopo l'aggiornamento. Passa a ogni chiamata il nome
+del componente in `name` e la `revision` di read_openapi o dell'ultima
+scrittura riuscita.
+
+Per creare un header con `add_header`, sostituisci il segnaposto con la
+revisione corrente.
+
+```json
+{
+  "name": "RateLimit",
+  "revision": "<revision>",
+  "header": {
+    "description": "Numero massimo di richieste",
+    "schema": { "type": "integer" },
+    "example": 100
+  }
+}
+```
+
+Assegna il nome HTTP nella mappa headers della risposta, ad esempio
+`"X-Rate-Limit": {"$ref":"#/components/headers/RateLimit"}`. Conserva
+gli altri header quando invii la mappa tramite update_response.
+L'oggetto header non contiene i campi name e in.
+
+- `update_header` riceve name, revision e changes, ad esempio
+  `{"description":"Limite orario","example":null}`. I campi omessi restano
+  invariati. Null elimina un campo. Se modifichi schema, invialo per intero.
+- `delete_header` riceve name e revision. Prima di eliminare un header
+  rimuovi i riferimenti locali. Se la validazione fallisce il file resta invariato.
+
+Swagger Editor mostra il componente nello YAML e il nome HTTP con la
+descrizione nell'anteprima della risposta che lo usa.
