@@ -198,3 +198,40 @@ Per collegarla a un endpoint, usa `update_endpoint` e aggiungi
 
 La GUI mostra il componente nello YAML e aggiorna la descrizione nelle
 operazioni che lo usano, anche se il pannello è già aperto.
+
+## Request body riutilizzabili in components/requestBodies via MCP
+
+Riavvia il server dopo l'aggiornamento. Passa a ogni chiamata il nome
+del componente in `name` e la `revision` ottenuta da read_openapi o
+dall'ultima scrittura riuscita.
+
+Per creare un componente con `add_request_body`, sostituisci il segnaposto
+con la revisione corrente.
+
+```json
+{
+  "name": "ProjectInput",
+  "revision": "<revision>",
+  "requestBody": {
+    "description": "Dati del progetto",
+    "required": true,
+    "content": {
+      "application/json": {
+        "schema": { "type": "object", "properties": { "name": { "type": "string" } } }
+      }
+    }
+  }
+}
+```
+
+Per collegarlo a un endpoint POST esistente usa `update_endpoint` con
+`"changes": {"requestBody":{"$ref":"#/components/requestBodies/ProjectInput"}}`.
+L'anteprima dell'operazione mostra il contenuto del componente.
+
+- `update_request_body` riceve name, revision e changes, ad esempio
+  `{"description":"Nuovo progetto","required":false}`. I campi omessi
+  restano invariati. Null elimina un campo facoltativo. Se modifichi
+  content, fornisci l'intera mappa dei tipi di contenuto.
+- `delete_request_body` riceve name e revision. Prima di eliminarlo rimuovi
+  i riferimenti dalle operazioni, ad esempio con `update_endpoint` e
+  `"changes":{"requestBody":null}`. Se la validazione fallisce il file resta invariato.

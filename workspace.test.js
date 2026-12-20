@@ -180,3 +180,41 @@ test('response edits validate references, revisions and preserve other component
   assert.doesNotMatch(final, /No content|Retry later/);
   assert.match(await call('list_operations'), /listProjects/);
 });
+
+test('request body tools validate edits and preserve references and siblings', async t => {
+  const { client, call } = await workspace(t);
+  const edit = await revisionClient(client);
+  const name = 'Project.Input';
+  const requestBody = {
+    description: 'Original input',
+    content: { 'application/json': { schema: { type: 'object' } } }
+  };
+  const stale = await edit('add_request_body', { name, requestBody });
+  await edit('add_request_body', { name: 'OtherInput', requestBody });
+  await edit('add_response', { name: 'Created', response: { description: 'Created' } });
+  const endpoint = { path: '/projects', method: 'POST' };
+  await edit('add_endpoint', { ...endpoint, operation: {
+    requestBody: { $ref: '#/components/requestBodies/Project.Input' },
+    responses: { '201': { $ref: '#/components/responses/Created' } }
+  } });
+  const before = await call('read_openapi');
+  await assert.rejects(edit('add_request_body', { name, requestBody }), /already exists/);
+  await assert.rejects(edit('delete_request_body', { name: 'Missing' }), /not found/);
+  await assert.rejects(edit('delete_request_body', { name, revision: stale }), /conflict/);
+  await assert.rejects(edit('delete_request_body', { name }), /Invalid OpenAPI/);
+  await assert.rejects(edit('update_request_body', { name, changes: { content: null } }), /Invalid OpenAPI/);
+  assert.equal(await call('read_openapi'), before);
+  await edit('update_request_body', { name, changes: { description: null, required: true } });
+  const updated = await call('read_openapi');
+  assert.match(updated, /required: true/);
+  assert.equal(updated.match(/Original input/g).length, 1);
+  assert.match(await call('validate_openapi'), / OK$/);
+  await edit('update_endpoint', { ...endpoint, changes: { requestBody: null } });
+  await edit('delete_request_body', { name });
+  assert.match(await call('read_openapi'), /OtherInput/);
+  await edit('delete_request_body', { name: 'OtherInput' });
+  const final = await call('read_openapi');
+  assert.doesNotMatch(final, /requestBodies:/);
+  assert.match(final, /Created:/);
+  assert.match(await call('list_operations'), /POST/);
+});
