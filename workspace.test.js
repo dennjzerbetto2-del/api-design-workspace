@@ -349,3 +349,38 @@ test('link tools preserve response references and require a single operation tar
   assert.match(final, /Created project/);
   assert.match(await call('list_operations'), /listProjects/);
 });
+
+test('callback tools preserve other expressions and reject broken references', async t => {
+  const { client, call } = await workspace(t);
+  const edit = await revisionClient(client);
+  const name = 'Project.Events';
+  const expr = '{$request.query.callbackUrl}';
+  const path = { post: { summary: 'Notify client', responses: { '204': { description: 'Accepted' } } } };
+  const callback = { [expr]: path };
+  const stale = await edit('add_callback', { name, callback });
+  await edit('add_callback', { name: 'Other', callback });
+  const endpoint = { path: '/projects', method: 'GET' };
+  const callbacks = { onEvent: { $ref: '#/components/callbacks/Project.Events' } };
+  await edit('update_endpoint', { ...endpoint, changes: { callbacks } });
+  const before = await call('read_openapi');
+  await assert.rejects(edit('add_callback', { name, callback }), /Callback already exists/);
+  await assert.rejects(edit('delete_callback', { name: 'Missing' }), /Callback not found/);
+  await assert.rejects(edit('delete_callback', { name, revision: stale }), /conflict/);
+  await assert.rejects(edit('delete_callback', { name }), /Invalid OpenAPI/);
+  await assert.rejects(edit('update_callback', { name, changes: { [expr]: { post: {} } } }), /Invalid OpenAPI/);
+  assert.equal(await call('read_openapi'), before);
+  const second = '{$request.query.auditUrl}';
+  await edit('update_callback', { name, changes: { [second]: path } });
+  await edit('update_callback', { name, changes: { [expr]: { post: { ...path.post, summary: 'Send event' } } } });
+  const updated = await call('read_openapi');
+  assert.match(updated, /Send event/);
+  assert.ok(updated.includes(second));
+  await edit('update_callback', { name, changes: { [second]: null } });
+  assert.ok(!(await call('read_openapi')).includes(second));
+  await edit('update_endpoint', { ...endpoint, changes: { callbacks: null } });
+  await edit('delete_callback', { name });
+  assert.match(await call('read_openapi'), /Other:/);
+  await edit('delete_callback', { name: 'Other' });
+  assert.doesNotMatch(await call('read_openapi'), /callbacks:/);
+  assert.match(await call('list_operations'), /listProjects/);
+});

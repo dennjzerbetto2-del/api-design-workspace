@@ -413,3 +413,44 @@ test('Swagger Editor synchronizes reusable links in an expanded response', async
   await editor.getByText(/listProjects/).first().waitFor();
   await preview.getByText('Project list', { exact: true }).waitFor();
 });
+
+test('Swagger Editor synchronizes reusable callbacks without a reload', async t => {
+  const { base, client } = await workspace(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1280 } });
+  page.setDefaultTimeout(12000);
+  await page.goto(base);
+  const operation = page.getByRole('button', { name: 'GET /projects List design projects', exact: true });
+  await operation.waitFor();
+  const edit = await revisionClient(client);
+  const name = 'ProjectEvents';
+  const editor = page.locator('.ace_content');
+  const key = editor.getByText(/ProjectEvents/).first();
+  const endpoint = { path: '/projects', method: 'GET' };
+  const expression = '{$request.query.callbackUrl}';
+  const callback = summary => ({
+    [expression]: { post: { summary, responses: { '204': { description: 'Accepted' } } } }
+  });
+  await edit('add_callback', { name, callback: callback('Notify client') });
+  await key.waitFor();
+  await edit('update_endpoint', { ...endpoint, changes: {
+    parameters: [{ name: 'callbackUrl', in: 'query', schema: { type: 'string', format: 'uri' } }],
+    callbacks: { onEvent: { $ref: '#/components/callbacks/ProjectEvents' } }
+  } });
+  await editor.getByText(/components\/callbacks\/ProjectEvents/).first().waitFor();
+  await operation.click();
+  const tab = page.getByText('Callbacks', { exact: true });
+  const panel = page.locator('.callbacks-container');
+  await tab.click();
+  await panel.getByText('Notify client', { exact: true }).waitFor();
+  await edit('update_callback', { name, changes: callback('Send event') });
+  await editor.getByText(/Send event/).first().waitFor();
+  await panel.getByText('Send event', { exact: true }).waitFor();
+  await edit('update_endpoint', { ...endpoint, changes: { callbacks: null } });
+  await tab.waitFor({ state: 'hidden' });
+  await edit('delete_callback', { name });
+  await key.waitFor({ state: 'detached' });
+  await editor.getByText(/listProjects/).first().waitFor();
+  await operation.waitFor();
+});
