@@ -50,3 +50,21 @@ Per riprodurre il test grafico dopo npm ci, esegui
 `npx playwright install --with-deps chromium --only-shell` e
 `npm run test:gui`. Il test usa una porta temporanea e modifica solo
 una copia temporanea su disco, verificando anche la lettura MCP.
+
+## Modificare il contratto via MCP
+
+Dopo l'aggiornamento riavvia una volta il processo MCP per caricare il nuovo
+strumento. Autorizza la scrittura solo per client fidati.
+
+1. Chiama `read_openapi`. Conserva lo YAML in `content[0].text` e la
+   versione in `structuredContent.revision` (serve un client che esponga i risultati strutturati).
+2. Modifica lo YAML e chiama `save_openapi` con `yaml` (documento completo)
+   e `revision` (versione letta). Il server valida e sostituisce solo
+   openapi.yaml, con lo stesso limite di 1 MiB della GUI.
+3. In caso di conflitto rileggi il file e integra le modifiche prima di riprovare.
+
+La scheda visibile controlla la versione ogni due secondi. Se ci sono
+modifiche locali conserva la bozza e mostra un avviso. Altrimenti aggiorna
+editor e anteprima. I salvataggi da GUI e MCP condividono openapi.yaml.lock.
+Dopo un arresto anomalo, verifica che il processo indicato nel file di lock
+sia terminato prima di rimuovere un lock residuo.

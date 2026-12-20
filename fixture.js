@@ -11,6 +11,7 @@ export async function workspace(t) {
   const file = dir + '/openapi.yaml';
   await copyFile('openapi.yaml', file);
   await copyFile('server.js', dir + '/server.js');
+  await copyFile('contract.js', dir + '/contract.js');
   const http = createApp(file).listen(0, '127.0.0.1');
   t.after(() => http.close());
   await once(http, 'listening');
@@ -25,5 +26,5 @@ export async function workspace(t) {
     if (result.isError) throw Error(result.content[0].text);
     return result.content[0].text;
   }
-  return { base, file, call };
+  return { base, file, call, client };
 }
