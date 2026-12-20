@@ -17,6 +17,11 @@ export async function saveContract(file, text, expected) {
   try {
     const document = load(text, { schema: JSON_SCHEMA });
     if (!document?.openapi) throw Error();
+    for (const example of Object.values(document.components?.examples ?? {})) {
+      if (Object.hasOwn(example, "value") && Object.hasOwn(example, "externalValue")) {
+        throw Error("Example value and externalValue are mutually exclusive");
+      }
+    }
     await SwaggerParser.validate(document, { resolve: { external: false } });
   } catch {
     throw new SaveError(422, 'Invalid OpenAPI document');
