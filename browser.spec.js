@@ -121,15 +121,21 @@ test('Swagger Editor follows MCP schema edits without a reload', async t => {
   async function checkProperty(name) {
     await title.waitFor();
     const property = models.getByText(name, { exact: true }).first();
-    // Swagger can rebuild the model panel while applying an external edit.
-    // Expand only a collapsed model, never toggle a panel still rendering.
+    // The preview may remount collapsed after rendering an intermediate model.
     const collapsed = models.locator('.model-toggle.collapsed').first();
-    await property.or(collapsed).first().waitFor();
-    if (await collapsed.isVisible()) await title.click();
-    await property.waitFor().catch(async error => {
-      console.error(await models.innerText());
-      throw error;
-    });
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (await property.isVisible()) return;
+      if (await collapsed.isVisible()) await title.click();
+      try {
+        await property.waitFor({ timeout: 2000 });
+        return;
+      } catch (error) {
+        if (error.name !== 'TimeoutError' || attempt === 3) {
+          console.error(await models.innerHTML());
+          throw error;
+        }
+      }
+    }
   }
   await edit('add', { schema: { type: 'object', properties: { trackingCode: { type: 'string' } } } });
   await checkProperty('trackingCode');
