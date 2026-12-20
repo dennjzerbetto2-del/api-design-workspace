@@ -25,7 +25,32 @@
   }
   let revision = response.headers.get('etag')
   let source = await response.text()
+  // Swagger clears resolved references on edits but an already expanded
+  // operation normally requests them only when reopened.
+  function refreshParameters() {
+    return {
+      statePlugins: {
+        spec: {
+          wrapActions: {
+            updateJsonSpec: (original, { specActions }) => spec => {
+              const result = original(spec)
+              for (const [path, item] of Object.entries(spec?.paths ?? {})) {
+                for (const method of ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']) {
+                  if (item?.[method] && (item.parameters || item[method].parameters)) {
+                    specActions.requestResolvedSubtree(['paths', path, method])
+                  }
+                }
+              }
+              return result
+            }
+          }
+        }
+      }
+    }
+  }
+
   const editor = SwaggerEditorBundle({
+    plugins: [refreshParameters],
     dom_id: '#swagger-editor',
     layout: 'StandaloneLayout',
     presets: [SwaggerEditorStandalonePreset],
