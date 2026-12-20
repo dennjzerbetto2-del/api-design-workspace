@@ -187,4 +187,8 @@ componentTool('link', 'add', 'Create a reusable OpenAPI link with either operati
 componentTool('link', 'update', 'Replace provided top-level link fields. Null removes a field. Supply complete nested fields.', { changes: fields });
 componentTool('link', 'delete', 'Remove an unused reusable link by component name.', {});
 
+componentTool('callback', 'add', 'Create a reusable callback under components.callbacks. Map runtime expressions to OpenAPI Path Items.', { callback: fields });
+componentTool('callback', 'update', 'Replace the complete Path Item for each supplied expression. Null removes an expression.', { changes: fields });
+componentTool('callback', 'delete', 'Remove an unused reusable callback by component name.', {});
+
 await server.connect(new StdioServerTransport());

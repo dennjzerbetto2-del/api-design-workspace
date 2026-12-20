@@ -372,3 +372,41 @@ le altre voci. Swagger Editor mostra il link nella colonna Links.
 - `delete_link` riceve name e revision. Prima di eliminare un link rimuovi
   i riferimenti locali al componente. Se la validazione fallisce il file
   resta invariato.
+
+## Callback riutilizzabili in components/callbacks via MCP
+
+Riavvia il server dopo l'aggiornamento. Passa a ogni chiamata il nome
+del componente in `name` e la `revision` di read_openapi o dell'ultima
+scrittura riuscita.
+
+Per creare un callback con `add_callback`, sostituisci il segnaposto
+con la revisione corrente.
+
+```json
+{
+  "name": "ProjectEvents",
+  "revision": "<revision>",
+  "callback": {
+    "{$request.query.callbackUrl}": {
+      "post": {
+        "summary": "Notifica il client",
+        "responses": { "204": { "description": "Notifica ricevuta" } }
+      }
+    }
+  }
+}
+```
+
+Per collegarlo a un'operazione che accetta il parametro query callbackUrl,
+aggiungi `"callbacks":{"onEvent":{"$ref":"#/components/callbacks/ProjectEvents"}}`
+a changes di update_endpoint, includendo eventuali altri callback da
+conservare. La scheda **Callbacks** di Swagger Editor mostra il contratto.
+La POC non invia notifiche HTTP.
+
+- `update_callback` riceve name, revision e changes. Ogni chiave di changes
+  è un'espressione come `{$request.query.callbackUrl}`. Il valore sostituisce
+  l'intero Path Item, quindi includi tutti i metodi da conservare. Null
+  rimuove l'espressione. Le altre espressioni restano invariate.
+- `delete_callback` riceve name e revision. Prima di eliminare un callback,
+  rimuovi i riferimenti locali al componente. Se la validazione fallisce
+  il file resta invariato.
