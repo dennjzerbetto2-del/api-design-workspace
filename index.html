@@ -29,6 +29,18 @@
     dom_id: '#swagger-editor',
     layout: 'StandaloneLayout',
     presets: [SwaggerEditorStandalonePreset],
+    // Refresh expanded model details after Swagger invalidates its resolved cache.
+    plugins: [() => ({
+      statePlugins: { spec: { wrapActions: {
+        updateJsonSpec: (original, { specActions }) => spec => {
+          const result = original(spec)
+          for (const name of Object.keys(spec?.components?.schemas ?? {})) {
+            specActions.requestResolvedSubtree(['components', 'schemas', name])
+          }
+          return result
+        }
+      } } }
+    })],
     url: '',
     validatorUrl: null,
     queryConfigEnabled: false

@@ -126,7 +126,10 @@ test('Swagger Editor follows MCP schema edits without a reload', async t => {
     const collapsed = models.locator('.model-toggle.collapsed').first();
     await property.or(collapsed).first().waitFor();
     if (await collapsed.isVisible()) await title.click();
-    await property.waitFor();
+    await property.waitFor().catch(async error => {
+      console.error(await models.innerText());
+      throw error;
+    });
   }
   await edit('add', { schema: { type: 'object', properties: { trackingCode: { type: 'string' } } } });
   await checkProperty('trackingCode');
