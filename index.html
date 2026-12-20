@@ -33,19 +33,17 @@
         spec: {
           wrapActions: {
             updateJsonSpec: (original, { specActions, specSelectors }) => spec => {
-              const previous = specSelectors.specJson().get("paths")
-              const result = original(spec)
+              const refresh = []
               for (const [path, item] of Object.entries(spec?.paths ?? {})) {
                 for (const method of ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']) {
-                  const old = previous?.get?.(path)
-                  const refs = Object.values(item?.[method]?.responses ?? {}).some(r => r?.$ref)
-                  const oldRefs = old?.getIn?.([method, 'responses'])?.some?.(r => r?.get?.('$ref'))
-                  if (item?.[method] && (refs || oldRefs || item.parameters || item[method].parameters ||
-                      old?.getIn?.([method, "parameters"]) || old?.get?.("parameters"))) {
-                    specActions.requestResolvedSubtree(['paths', path, method])
+                  const key = ['paths', path, method]
+                  if (item?.[method] && specSelectors.specResolvedSubtree(key)) {
+                    refresh.push(key)
                   }
                 }
               }
+              const result = original(spec)
+              for (const key of refresh) specActions.requestResolvedSubtree(key)
               return result
             }
           }
