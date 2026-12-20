@@ -251,3 +251,38 @@ test('header edits preserve references, siblings and other components', async t 
   assert.match(final, /Quota exceeded/);
   assert.match(await call('list_operations'), /listProjects/);
 });
+
+test('example edits preserve sibling components and reject invalid or stale writes', async t => {
+  const { client, call } = await workspace(t);
+  const edit = await revisionClient(client);
+  const name = 'Project.Sample';
+  const example = { summary: 'Sample project', description: 'Old description', value: { name: 'Atlas' } };
+  const stale = await edit('add_example', { name, example });
+  await edit('add_example', { name: 'Other', example: { value: false } });
+  const content = { 'application/json': {
+    examples: { project: { $ref: '#/components/examples/Project.Sample' } }
+  } };
+  await edit('add_response', { name: 'Result', response: { description: 'Project result', content } });
+  const before = await call('read_openapi');
+  await assert.rejects(edit('add_example', { name, example }), /Example already exists/);
+  await assert.rejects(edit('delete_example', { name: 'Missing' }), /Example not found/);
+  await assert.rejects(edit('delete_example', { name, revision: stale }), /conflict/);
+  await assert.rejects(edit('delete_example', { name }), /Invalid OpenAPI/);
+  await assert.rejects(edit('update_example', {
+    name, changes: { externalValue: 'https://example.org/project.json' }
+  }), /Invalid OpenAPI/);
+  assert.equal(await call('read_openapi'), before);
+  await edit('update_example', { name, changes: { value: [{ name: 'Orion' }], description: null } });
+  const updated = await call('read_openapi');
+  assert.match(updated, /Sample project/);
+  assert.match(updated, /Orion/);
+  assert.doesNotMatch(updated, /Old description|Atlas/);
+  await edit('update_response', { name: 'Result', changes: { content: null } });
+  await edit('delete_example', { name });
+  assert.match(await call('read_openapi'), /value: false/);
+  await edit('delete_example', { name: 'Other' });
+  const final = await call('read_openapi');
+  assert.doesNotMatch(final, /examples:/);
+  assert.match(final, /Project result/);
+  assert.match(await call('list_operations'), /listProjects/);
+});

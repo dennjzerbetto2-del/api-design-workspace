@@ -270,3 +270,36 @@ L'oggetto header non contiene i campi name e in.
 
 Swagger Editor mostra il componente nello YAML e il nome HTTP con la
 descrizione nell'anteprima della risposta che lo usa.
+
+## Esempi riutilizzabili in components/examples via MCP
+
+Riavvia il server dopo l'aggiornamento. Usa il nome del componente in
+`name` e la `revision` di read_openapi o dell'ultima scrittura riuscita.
+
+Per creare un esempio con `add_example`, sostituisci il segnaposto con
+la revisione corrente.
+
+```json
+{
+  "name": "ProjectSample",
+  "revision": "<revision>",
+  "example": {
+    "summary": "Progetti disponibili",
+    "value": [{ "name": "Atlas" }]
+  }
+}
+```
+
+Per usarlo nella risposta JSON di GET /projects, aggiungi
+`"examples": {"project": {"$ref": "#/components/examples/ProjectSample"}}`
+accanto a schema in content → application/json. Quando usi update_endpoint,
+includi tutte le risposte da conservare in changes.responses.
+
+- `update_example` riceve name, revision e changes, ad esempio
+  `{"value":[{"name":"Orion"}]}`. I campi omessi restano invariati.
+  Il nuovo valore sostituisce l'intero valore precedente. Null rimuove
+  un campo. Per passare a externalValue, rimuovi value nella stessa modifica.
+- `delete_example` riceve name e revision. Prima di eliminare un esempio
+  rimuovi i riferimenti locali. Se la validazione fallisce il file resta invariato.
+
+La GUI aggiorna lo YAML e il valore JSON nell'anteprima della risposta aperta.

@@ -175,4 +175,8 @@ componentTool('header', 'add', 'Create a reusable OpenAPI header under component
 componentTool('header', 'update', 'Replace supplied top-level header fields. Null removes a field. Supply complete nested fields.', { changes: fields });
 componentTool('header', 'delete', 'Remove an unused reusable header by component name.', {});
 
+componentTool('example', 'add', 'Create a reusable OpenAPI Example Object under components.examples with value or externalValue.', { example: fields });
+componentTool('example', 'update', 'Replace provided top-level example fields. Supply the entire value. Null removes a field.', { changes: fields });
+componentTool('example', 'delete', 'Remove an unused reusable example by component name.', {});
+
 await server.connect(new StdioServerTransport());

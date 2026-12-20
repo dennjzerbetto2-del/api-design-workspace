@@ -299,3 +299,41 @@ test('Swagger Editor synchronizes reusable headers in an expanded response', asy
   await editor.getByText(/listProjects/).first().waitFor();
   await preview.getByText('Project list', { exact: true }).waitFor();
 });
+
+test('Swagger Editor follows reusable examples in an expanded JSON response', async t => {
+  const { base, client } = await workspace(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1280 } });
+  page.setDefaultTimeout(12000);
+  await page.goto(base);
+  const operation = page.getByRole('button', { name: 'GET /projects List design projects', exact: true });
+  await operation.waitFor();
+  const edit = await revisionClient(client);
+  const name = 'ProjectSample';
+  const editor = page.locator('.ace_content');
+  const key = editor.getByText(/ProjectSample/).first();
+  const preview = page.locator('.swagger-ui .opblock');
+  const sample = value => preview.locator('pre').filter({ hasText: value }).first();
+  const endpoint = { path: '/projects', method: 'GET' };
+  const schema = { type: 'object', properties: { name: { type: 'string', example: 'Fallback' } } };
+  async function setMedia(media) {
+    const responses = { '200': { description: 'Project', content: { 'application/json': media } } };
+    await edit('update_endpoint', { ...endpoint, changes: { responses } });
+  }
+  await edit('add_example', { name, example: { summary: 'Sample', value: { name: 'Atlas' } } });
+  await key.waitFor();
+  await setMedia({ schema, examples: { project: { $ref: '#/components/examples/ProjectSample' } } });
+  await editor.getByText(/components\/examples\/ProjectSample/).first().waitFor();
+  await operation.click();
+  await sample('Atlas').waitFor();
+  await edit('update_example', { name, changes: { value: { name: 'Orion' } } });
+  await editor.getByText(/Orion/).first().waitFor();
+  await sample('Orion').waitFor();
+  await setMedia({ schema });
+  await sample('Fallback').waitFor();
+  await edit('delete_example', { name });
+  await key.waitFor({ state: 'detached' });
+  await editor.getByText(/listProjects/).first().waitFor();
+  await sample('Fallback').waitFor();
+});
