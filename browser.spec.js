@@ -259,3 +259,43 @@ test('Swagger Editor follows reusable request body edits without reloading', asy
   await editor.getByText(/createProject/).first().waitFor();
   await text('Project created').waitFor();
 });
+
+test('Swagger Editor synchronizes reusable headers in an expanded response', async t => {
+  const { base, client } = await workspace(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1280 } });
+  page.setDefaultTimeout(12000);
+  await page.goto(base);
+  const operation = page.getByRole('button', { name: 'GET /projects List design projects', exact: true });
+  await operation.waitFor();
+  const edit = await revisionClient(client);
+  const name = 'RateLimit';
+  const editor = page.locator('.ace_content');
+  const key = editor.getByText(/RateLimit/).first();
+  const preview = page.locator('.swagger-ui .opblock');
+  const endpoint = { path: '/projects', method: 'GET' };
+  const response = { description: 'Project list' };
+  const headers = { 'X-Rate-Limit': { $ref: '#/components/headers/RateLimit' } };
+  await edit('add_header', { name, header: {
+    description: 'Request quota', schema: { type: 'integer' }
+  } });
+  await key.waitFor();
+  await edit('update_endpoint', { ...endpoint, changes: {
+    responses: { '200': { ...response, headers } }
+  } });
+  await editor.getByText(/components\/headers\/RateLimit/).first().waitFor();
+  await operation.click();
+  const httpName = preview.getByText('X-Rate-Limit', { exact: true });
+  await httpName.waitFor();
+  await preview.getByText('Request quota', { exact: true }).waitFor();
+  await edit('update_header', { name, changes: { description: 'Hourly quota' } });
+  await editor.getByText(/Hourly quota/).first().waitFor();
+  await preview.getByText('Hourly quota', { exact: true }).waitFor();
+  await edit('update_endpoint', { ...endpoint, changes: { responses: { '200': response } } });
+  await httpName.waitFor({ state: 'detached' });
+  await edit('delete_header', { name });
+  await key.waitFor({ state: 'detached' });
+  await editor.getByText(/listProjects/).first().waitFor();
+  await preview.getByText('Project list', { exact: true }).waitFor();
+});

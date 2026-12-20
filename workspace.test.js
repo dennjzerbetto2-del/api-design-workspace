@@ -218,3 +218,36 @@ test('request body tools validate edits and preserve references and siblings', a
   assert.match(final, /Created:/);
   assert.match(await call('list_operations'), /POST/);
 });
+
+test('header edits preserve references, siblings and other components', async t => {
+  const { client, call } = await workspace(t);
+  const edit = await revisionClient(client);
+  const name = 'Rate.Limit';
+  const header = { description: 'Request quota', schema: { type: 'integer' }, example: 100 };
+  const stale = await edit('add_header', { name, header });
+  await edit('add_header', { name: 'TraceId', header: { schema: { type: 'string' } } });
+  await edit('add_response', { name: 'Limited', response: {
+    description: 'Quota exceeded',
+    headers: { 'X-Rate-Limit': { $ref: '#/components/headers/Rate.Limit' } }
+  } });
+  const before = await call('read_openapi');
+  await assert.rejects(edit('add_header', { name, header }), /Header already exists/);
+  await assert.rejects(edit('delete_header', { name: 'Missing' }), /Header not found/);
+  await assert.rejects(edit('delete_header', { name, revision: stale }), /conflict/);
+  await assert.rejects(edit('delete_header', { name }), /Invalid OpenAPI/);
+  await assert.rejects(edit('update_header', { name, changes: { in: 'header' } }), /Invalid OpenAPI/);
+  assert.equal(await call('read_openapi'), before);
+  await edit('update_header', { name, changes: { description: 'Hourly quota', example: null } });
+  const updated = await call('read_openapi');
+  assert.match(updated, /Hourly quota/);
+  assert.match(updated, /type: integer/);
+  assert.doesNotMatch(updated, /example: 100/);
+  await edit('update_response', { name: 'Limited', changes: { headers: null } });
+  await edit('delete_header', { name });
+  assert.match(await call('read_openapi'), /TraceId/);
+  await edit('delete_header', { name: 'TraceId' });
+  const final = await call('read_openapi');
+  assert.doesNotMatch(final, /headers:/);
+  assert.match(final, /Quota exceeded/);
+  assert.match(await call('list_operations'), /listProjects/);
+});
