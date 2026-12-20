@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { revision, saveContract } from './contract.js';
 import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -13,7 +15,31 @@ function tool(name, description, run) {
   }));
 }
 
-tool('read_openapi', 'Read the saved OpenAPI YAML', () => readFile(file, 'utf8'));
+server.registerTool('read_openapi', {
+  description: 'Read YAML and its revision for save_openapi',
+  annotations: { readOnlyHint: true }
+}, async () => {
+  const text = await readFile(file, 'utf8');
+  return {
+    content: [{ type: 'text', text }],
+    structuredContent: { revision: revision(text).slice(1, -1) }
+  };
+});
+
+server.registerTool('save_openapi', {
+  description: 'Replace openapi.yaml with the complete edited YAML after validation. Read first.',
+  annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+  inputSchema: {
+    yaml: z.string().describe('Complete updated OpenAPI document'),
+    revision: z.string().regex(/^[a-f0-9]{64}$/).describe('Revision from read_openapi')
+  }
+}, async ({ yaml, revision }) => {
+  const tag = await saveContract(fileURLToPath(file), yaml, '"' + revision + '"');
+  return {
+    content: [{ type: 'text', text: 'Saved openapi.yaml ' + tag }],
+    structuredContent: { revision: tag.slice(1, -1) }
+  };
+});
 
 tool('validate_openapi', 'Validate the saved single-file contract', async () => {
   const api = await SwaggerParser.validate(fileURLToPath(file), { resolve: { external: false } });

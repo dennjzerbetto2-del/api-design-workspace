@@ -24,7 +24,7 @@
     throw Error('Cannot load openapi.yaml')
   }
   let revision = response.headers.get('etag')
-  const source = await response.text()
+  let source = await response.text()
   const editor = SwaggerEditorBundle({
     dom_id: '#swagger-editor',
     layout: 'StandaloneLayout',
@@ -46,6 +46,7 @@
         headers: { 'If-Match': revision, 'Content-Type': 'text/plain;charset=UTF-8' }
       })
       if (result.ok) {
+        source = body
         revision = result.headers.get('etag')
         message.textContent = body === editor.specSelectors.specStr()
           ? 'Salvato su disco' : 'Ci sono altre modifiche da salvare'
@@ -63,5 +64,32 @@
       save.disabled = false
     }
   }
+
+  async function refresh() {
+    try {
+      if (save.disabled || document.hidden) return
+      const previous = revision
+      const result = await fetch('/openapi.yaml', { headers: { 'If-None-Match': previous } })
+      if (result.status === 304) return
+      if (!result.ok) throw Error()
+      const next = result.headers.get('etag')
+      if (next === previous) return
+      const text = await result.text()
+      if (save.disabled || previous !== revision) return
+      if (editor.specSelectors.specStr() !== source) {
+        message.textContent = 'File modificato altrove. Copia le modifiche e ricarica.'
+        return
+      }
+      editor.specActions.updateSpec(text)
+      source = text
+      revision = next
+      message.textContent = 'Aggiornato da disco'
+    } catch {
+      message.textContent = 'Aggiornamento non riuscito. Nuovo tentativo automatico.'
+    } finally {
+      setTimeout(refresh, 2000)
+    }
+  }
+  setTimeout(refresh, 2000)
 </script>
 </html>
