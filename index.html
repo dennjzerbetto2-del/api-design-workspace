@@ -1,23 +1,67 @@
 <!doctype html>
-<html lang="en">
+<html lang="it">
 <meta charset="utf-8">
 <title>API Design Workspace</title>
 <link rel="stylesheet" href="/swagger-editor.css">
 <style>
   body { margin: 0; font: 12px sans-serif }
+  body { display: flex; flex-direction: column; height: 100vh }
+  header { background: #192432; padding: 8px 16px; color: white }
+  button#save { padding: 7px 12px; background: #aeed87; border: 0; border-radius: 4px; font-weight: bold; margin-right: 12px }
+  #swagger-editor { flex: 1; min-height: 0; position: relative }
   .Pane2 { overflow-y: auto }
 </style>
+<header><button id="save" disabled>Salva openapi.yaml</button><output role="status">Caricamento…</output></header>
 <div id="swagger-editor"></div>
 <script src="/swagger-editor-bundle.js"></script>
 <script src="/swagger-editor-standalone-preset.js"></script>
-<script>
-  SwaggerEditorBundle({
+<script type="module">
+  const save = document.querySelector('#save')
+  const message = document.querySelector('output')
+  const response = await fetch('/openapi.yaml').catch(() => null)
+  if (!response?.ok) {
+    message.textContent = 'Caricamento fallito. Ricarica la pagina.'
+    throw Error('Cannot load openapi.yaml')
+  }
+  let revision = response.headers.get('etag')
+  const source = await response.text()
+  const editor = SwaggerEditorBundle({
     dom_id: '#swagger-editor',
     layout: 'StandaloneLayout',
     presets: [SwaggerEditorStandalonePreset],
-    url: '/openapi.yaml',
+    url: '',
     validatorUrl: null,
     queryConfigEnabled: false
   })
+  editor.specActions.updateSpec(source)
+  message.textContent = ''
+  save.disabled = false
+  save.onclick = async () => {
+    const body = editor.specSelectors.specStr()
+    save.disabled = true
+    message.textContent = 'Salvataggio…'
+    try {
+      const result = await fetch('/openapi.yaml', {
+        method: 'PUT', body,
+        headers: { 'If-Match': revision, 'Content-Type': 'text/plain;charset=UTF-8' }
+      })
+      if (result.ok) {
+        revision = result.headers.get('etag')
+        message.textContent = body === editor.specSelectors.specStr()
+          ? 'Salvato su disco' : 'Ci sono altre modifiche da salvare'
+      } else {
+        message.textContent = ({
+          412: 'File modificato altrove. Copia le modifiche e ricarica.',
+          409: 'Salvataggio in corso. Riprova.',
+          413: 'Il documento supera 1 MiB.',
+          422: 'OpenAPI non valido. Correggi il documento e riprova.'
+        })[result.status] || 'Salvataggio fallito. Usa http://127.0.0.1:8080.'
+      }
+    } catch {
+      message.textContent = 'Errore di rete. Verifica il file su disco.'
+    } finally {
+      save.disabled = false
+    }
+  }
 </script>
 </html>

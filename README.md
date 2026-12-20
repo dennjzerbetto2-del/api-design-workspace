@@ -12,9 +12,13 @@ npm start
 ```
 
 Apri http://127.0.0.1:8080 per modificare lo YAML e leggere l'anteprima.
-Esporta lo YAML dal menu File e sostituisci openapi.yaml nella radice del
-repository. Controlla il diff e rilancia npm test. Il test di esempio
-si aspetta che GET /projects mantenga operationId listProjects.
+Premi **Salva openapi.yaml** e attendi «Salvato su disco». Il server
+sostituisce il file nella radice del progetto dopo la validazione (max 1 MiB).
+Usa l'indirizzo 127.0.0.1 indicato sopra. Il salvataggio accetta solo
+richieste dalla stessa origine locale. Se un'altra scheda ha salvato,
+copia le tue modifiche, ricarica e integrale nella versione aggiornata.
+Il menu File resta disponibile per scaricare una copia separata.
+Controlla il diff e rilancia npm test prima del commit.
 
 ## Client MCP
 
@@ -36,7 +40,7 @@ su stdio anche a GUI spenta.
 Chiedi al client di elencare le operazioni con list_operations, leggere
 il documento con read_openapi o verificarlo con validate_openapi.
 Ogni chiamata rilegge il file salvato. Le modifiche nel browser restano
-locali fino all'esportazione. Usa un singolo documento con percorsi
+locali fino al salvataggio. Il server MCP non richiede riavvio. Usa un singolo documento con percorsi
 definiti direttamente in paths. I riferimenti esterni non vengono risolti.
 
 ## Test nel browser
@@ -45,4 +49,4 @@ GitHub Actions esegue i test HTTP/MCP e Chromium sulle PR e sui push a main.
 Per riprodurre il test grafico dopo npm ci, esegui
 `npx playwright install --with-deps chromium --only-shell` e
 `npm run test:gui`. Il test usa una porta temporanea e modifica solo
-la copia in memoria del contratto di esempio.
+una copia temporanea su disco, verificando anche la lettura MCP.
