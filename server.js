@@ -122,38 +122,44 @@ endpointTool('add', 'Create a new operation with its complete OpenAPI operation 
 endpointTool('update', 'Replace supplied top-level operation fields. Null removes a field. Nested objects replace the whole field.', { changes: fields });
 endpointTool('delete', 'Remove only the specified HTTP operation.', {});
 
-function schemaTool(action, description, inputSchema) {
-  server.registerTool(action + '_schema', {
+function componentTool(kind, action, description, inputSchema) {
+  const section = kind + 's';
+  const label = kind === 'schema' ? 'Schema' : 'Parameter';
+  server.registerTool(action + '_' + kind, {
     description,
     annotations: { readOnlyHint: false, destructiveHint: action !== 'add', openWorldHint: false },
     inputSchema: {
-      name: z.string().regex(/^[a-zA-Z0-9._-]+$/).describe('Key under components.schemas'),
+      name: z.string().regex(/^[a-zA-Z0-9._-]+$/).describe('Key under components.' + section),
       revision: target.revision,
       ...inputSchema
     }
-  }, async ({ name, revision: expected, schema, changes }) =>
-    editContract(expected, 'schema ' + name, doc => {
-      const key = ['components', 'schemas', name];
+  }, async ({ name, revision: expected, changes, ...values }) =>
+    editContract(expected, kind + ' ' + name, doc => {
+      const key = ['components', section, name];
       if (action === 'add') {
-        if (doc.hasIn(key)) throw Error('Schema already exists');
-        doc.setIn(key, doc.createNode(schema));
+        if (doc.hasIn(key)) throw Error(label + ' already exists');
+        doc.setIn(key, doc.createNode(values[kind]));
         return;
       }
-      if (!doc.hasIn(key)) throw Error('Schema not found');
+      if (!doc.hasIn(key)) throw Error(label + ' not found');
       if (action === 'update') {
         updateFields(doc, key, changes);
       } else {
         doc.deleteIn(key);
-        // Keep sibling schemas and other component categories intact.
-        for (const parent of [['components', 'schemas'], ['components']]) {
+        // Keep sibling entries and other component categories intact.
+        for (const parent of [['components', section], ['components']]) {
           if (!doc.getIn(parent).items.length) doc.deleteIn(parent);
         }
       }
     }));
 }
 
-schemaTool('add', 'Create a named OpenAPI schema under components.schemas.', { schema: fields });
-schemaTool('update', 'Replace provided top-level schema fields. Null removes a field. Supply complete nested fields.', { changes: fields });
-schemaTool('delete', 'Remove a schema if the resulting OpenAPI document remains valid.', {});
+componentTool('schema', 'add', 'Create a named OpenAPI schema under components.schemas.', { schema: fields });
+componentTool('schema', 'update', 'Replace provided top-level schema fields. Null removes a field. Supply complete nested fields.', { changes: fields });
+componentTool('schema', 'delete', 'Remove a schema if the resulting OpenAPI document remains valid.', {});
+
+componentTool('parameter', 'add', 'Create a reusable parameter. name is the component key, parameter.name is the HTTP parameter name.', { parameter: fields });
+componentTool('parameter', 'update', 'Update top-level parameter fields by component key. Null removes a field. Nested objects replace the whole field.', { changes: fields });
+componentTool('parameter', 'delete', 'Remove an unused reusable parameter by component key.', {});
 
 await server.connect(new StdioServerTransport());

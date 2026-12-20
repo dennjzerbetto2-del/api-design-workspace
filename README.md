@@ -132,3 +132,37 @@ Riavvia il server dopo l'aggiornamento. Usa il nome dello schema in
 Il server valida il documento prima di salvarlo. Una revisione superata,
 uno schema duplicato o un riferimento locale non risolto bloccano
 la scrittura. La GUI aggiorna la sezione Schemas se non hai bozze aperte.
+
+## Parametri riutilizzabili in components/parameters via MCP
+
+Riavvia il server dopo l'aggiornamento. Passa a ogni operazione la
+`revision` di read_openapi o dell'ultima scrittura riuscita. Il campo
+`name` identifica il componente, mentre `parameter.name` è il nome HTTP.
+
+Per esempio, chiama `add_parameter` con questi argomenti sostituendo il
+segnaposto con la revisione corrente.
+
+```json
+{
+  "name": "PageLimit",
+  "revision": "<revision>",
+  "parameter": {
+    "name": "limit",
+    "in": "query",
+    "description": "Page size",
+    "schema": { "type": "integer", "minimum": 1 }
+  }
+}
+```
+
+Per usare il parametro aggiungi `{"$ref":"#/components/parameters/PageLimit"}`
+all'elenco parameters dell'operazione tramite update_endpoint, includendo
+anche i parametri esistenti. Swagger Editor mostra il componente nello YAML
+e la descrizione nell'anteprima delle operazioni che lo usano.
+
+- `update_parameter` riceve name, revision e changes, ad esempio
+  `{"description":"Maximum items","deprecated":null}`. I campi omessi
+  restano invariati. Null rimuove un campo. Gli oggetti annidati come
+  schema vengono sostituiti per intero.
+- `delete_parameter` riceve name e revision. Rimuovi prima i riferimenti
+  al componente. Se la validazione fallisce il file resta invariato.

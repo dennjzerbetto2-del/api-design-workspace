@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { workspace } from './fixture.js';
+import { workspace, revisionClient } from './fixture.js';
 
 test('reject unsafe writes and refresh all MCP tools after saving', async t => {
   const { base, call } = await workspace(t);
@@ -107,4 +107,39 @@ test('schema edits preserve siblings and reject broken references and stale writ
   await edit('delete', 'Project.ID');
   assert.doesNotMatch(await call('read_openapi'), /components:/);
   assert.match(await call('list_operations'), /listProjects/);
+});
+
+test('reusable parameter edits respect references, revisions and sibling components', async t => {
+  const { client, call } = await workspace(t);
+  const edit = await revisionClient(client);
+  const name = 'Page.Limit';
+  const parameter = { name: 'limit', in: 'query', description: 'Old limit', schema: { type: 'integer' } };
+  const stale = await edit('add_parameter', { name, parameter });
+  await edit('add_schema', { name: 'Result', schema: { type: 'string' } });
+  await edit('add_parameter', { name: 'Token', parameter: {
+    name: 'X-Token', in: 'header', schema: { type: 'string' }
+  } });
+  const endpoint = { path: '/projects', method: 'GET' };
+  const parameters = [{ $ref: '#/components/parameters/Page.Limit' }];
+  await edit('update_endpoint', { ...endpoint, changes: { parameters } });
+  const before = await call('read_openapi');
+  await assert.rejects(edit('add_parameter', { name, parameter }), /already exists/);
+  await assert.rejects(edit('delete_parameter', { name: 'Missing' }), /not found/);
+  await assert.rejects(edit('delete_parameter', { name, revision: stale }), /conflict/);
+  await assert.rejects(edit('delete_parameter', { name }), /Invalid OpenAPI/);
+  await assert.rejects(edit('update_parameter', { name, changes: { in: 'body' } }), /Invalid OpenAPI/);
+  assert.equal(await call('read_openapi'), before);
+  await edit('update_parameter', { name, changes: { description: null, required: true } });
+  const updated = await call('read_openapi');
+  assert.match(updated, /required: true/);
+  assert.match(updated, /name: limit/);
+  assert.doesNotMatch(updated, /Old limit/);
+  await edit('update_endpoint', { ...endpoint, changes: { parameters: null } });
+  await edit('delete_parameter', { name });
+  assert.match(await call('read_openapi'), /X-Token/);
+  await edit('delete_parameter', { name: 'Token' });
+  const final = await call('read_openapi');
+  assert.doesNotMatch(final, /parameters:/);
+  assert.match(final, /Result:/);
+  assert.match(final, /listProjects/);
 });
