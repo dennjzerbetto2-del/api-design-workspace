@@ -446,7 +446,13 @@ test('Swagger Editor synchronizes reusable callbacks without a reload', async t 
   await panel.getByText('Notify client', { exact: true }).waitFor();
   await edit('update_callback', { name, changes: callback('Send event') });
   await editor.getByText(/Send event/).first().waitFor();
-  await panel.getByText('Send event', { exact: true }).waitFor();
+  // Swagger can return to Parameters while rebuilding the operation.
+  await tab.click();
+  await panel.getByText('Send event', { exact: true }).waitFor().catch(async error => {
+    console.error(await page.locator('.swagger-ui').innerText());
+    throw error;
+  });
+  await page.getByText('Parameters', { exact: true }).first().click();
   await edit('update_endpoint', { ...endpoint, changes: { callbacks: null } });
   await tab.waitFor({ state: 'hidden' });
   await edit('delete_callback', { name });
