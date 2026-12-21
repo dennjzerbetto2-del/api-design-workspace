@@ -526,3 +526,29 @@ conferma, che conserva la modalità selezionata.
 Premi **Conferma voce**, **Applica all’editor** e **Salva openapi.yaml**.
 MCP legge le modifiche dal file salvato. Dopo una modifica esterna, attendi
 l'aggiornamento dell'editor e riapri i moduli per vedere i nuovi valori.
+
+## Esempi, header, link e callback per operazione
+
+In **Moduli API → Endpoint** seleziona un metodo e un percorso.
+Per ogni voce scegli una definizione locale o un riferimento al componente
+già confermato nella bozza.
+
+- **Esempi** compare nei parametri, negli header e in ogni formato di
+  richiesta e risposta. Scegli un valore singolo oppure esempi con nome.
+  Il selettore del tipo consente anche oggetti e liste. Un esempio con
+  nome può usare un URL esterno al posto del valore locale.
+- **Header risposta** definisce il nome HTTP, la descrizione, lo schema
+  e gli esempi per un codice di risposta. Per un header di richiesta usa
+  invece Parametri con posizione Header.
+- **Link risposta** associa un nome a un ID operazione o a un riferimento
+  di operazione. Seleziona un suggerimento o inserisci la destinazione.
+  Usa i campi tipizzati per i parametri del link.
+- **Callback endpoint** gestisce un elenco di espressioni. Adatta il
+  valore iniziale al parametro URL della tua API. Scegli il metodo e
+  modifica riepilogo, risposte e altri campi con i controlli grafici.
+  Gli ulteriori metodi della stessa espressione sono in Altri campi.
+
+Per una risposta o un corpo collegato tramite riferimento modifica il
+componente nella relativa categoria. **Rimuovi** elimina la voce locale
+o il suo riferimento, lasciando intatto il componente condiviso.
+Conferma la voce, applica all'editor e salva il file per renderlo leggibile da MCP.

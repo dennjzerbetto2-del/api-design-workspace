@@ -23,7 +23,7 @@ const types = { string: 'Testo', number: 'Numero', boolean: 'Sì / No', object: 
 const defaults = { string: '', number: 0, boolean: false, object: {}, array: [], null: null, ref: { $ref: '' } };
 
 // Each control returns a reader. Values are collected only on confirmation.
-function group(container, data, refs, dirty) {
+function group(container, data, refs, dirty, fixed = false) {
   const list = Array.isArray(data);
   const rows = element('div');
   const readers = new Map();
@@ -35,6 +35,7 @@ function group(container, data, refs, dirty) {
     name.placeholder = 'Nome campo';
     name.setAttribute('aria-label', 'Nome campo');
     name.required = true;
+    name.readOnly = fixed;
     if (!list) line.append(name);
     const type = element('select');
     options(type, types);
@@ -44,7 +45,8 @@ function group(container, data, refs, dirty) {
         ? 'ref' : typeof value;
     const remove = button('×', () => { readers.delete(field); field.remove(); dirty(); });
     remove.setAttribute('aria-label', 'Rimuovi ' + key);
-    line.append(type, remove);
+    line.append(type);
+    if (!fixed) line.append(remove);
     const body = element('div');
     field.append(line, body);
     rows.append(field);
@@ -93,7 +95,8 @@ function group(container, data, refs, dirty) {
     return list ? type : name;
   }
   for (const [key, value] of Object.entries(data)) append(key, value);
-  container.append(rows, button(list ? '+ Elemento' : '+ Campo', () => {
+  container.append(rows);
+  if (!fixed) container.append(button(list ? '+ Elemento' : '+ Campo', () => {
     dirty();
     append(list ? String(readers.size) : '', '').focus();
   }));
@@ -171,7 +174,7 @@ export function initForms(editor, message) {
     const first = Object.values(api.paths ?? {}).flatMap(item => methods.map(m => item?.[m]?.operationId)).find(Boolean);
     const value = path ? path.reduce((obj, key) => obj[key], api) : template(section, first);
     read = endpoint
-      ? operationForm(content, value, api, (panel, data) => group(panel, data, refs, dirty), dirty)
+      ? operationForm(content, value, api, (panel, data, fixed) => group(panel, data, refs, dirty, fixed), dirty)
       : group(content, value, refs, dirty);
     record.scrollTop = 0;
   }
