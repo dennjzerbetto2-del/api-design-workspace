@@ -713,3 +713,68 @@ test('endpoint forms round-trip parameters, body, responses and security through
   assert.deepEqual(final.get, previous.get);
   assert.deepEqual(final.post, { summary: 'Create project', responses: { '204': { description: 'Done' } } });
 });
+
+test('endpoint examples, headers, links and callbacks round-trip through MCP', { timeout: 90000 }, async t => {
+  const { base, client } = await workspace(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+  page.setDefaultTimeout(10000);
+  await page.goto(base);
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const field = name => page.getByRole('textbox', { name, exact: true });
+  const save = async () => {
+    await click('Conferma voce');
+    await click('Applica all’editor');
+    await page.locator('#forms').waitFor({ state: 'hidden' });
+    await click('Salva openapi.yaml');
+    await page.getByText('Salvato su disco').waitFor();
+  };
+  const read = async () => {
+    const reply = await client.callTool({ name: 'get_entry', arguments: { path: ['paths', '/projects'] } });
+    return reply.structuredContent.value;
+  };
+  const original = await read();
+  await page.getByRole('heading', { name: /Workspace Catalog/ }).waitFor();
+  await click('Moduli API');
+  await click('GET /projects');
+  await click('+ Aggiungi esempio');
+  await field('Nome esempio').fill('sample');
+  await field('Valore value').fill('Atlas');
+  await click('+ Aggiungi header');
+  await field('Nome header').fill('X-Trace');
+  await field('Descrizione header').fill('Trace identifier');
+  await click('+ Aggiungi link');
+  await field('Nome link').fill('browse');
+  await page.getByLabel('Operazione collegata', { exact: true }).fill('listProjects');
+  await click('+ Aggiungi callback');
+  await field('Nome callback').fill('onEvent');
+  await field('Riepilogo callback').fill('Notify');
+  await save();
+  const op = (await read()).get;
+  const response = op.responses['200'];
+  const expr = '{$request.query.callbackUrl}';
+  assert.equal(response.content['application/json'].examples.sample.value, 'Atlas');
+  assert.equal(response.headers['X-Trace'].description, 'Trace identifier');
+  assert.equal(response.links.browse.operationId, 'listProjects');
+  assert.equal(op.callbacks.onEvent[expr].post.summary, 'Notify');
+  const edit = await revisionClient(client);
+  const root = ['paths', '/projects', 'get'];
+  const prefix = [...root, 'responses', '200'];
+  await edit('edit_entries', { edits: [
+    { action: 'replace', path: [...prefix, 'content', 'application/json', 'examples', 'sample', 'value'], value: 'Orion' },
+    { action: 'replace', path: [...prefix, 'headers', 'X-Trace', 'description'], value: 'Remote trace' },
+    { action: 'add', path: [...prefix, 'links', 'browse', 'description'], value: 'Remote link' },
+    { action: 'replace', path: [...root, 'callbacks', 'onEvent', expr, 'post', 'summary'], value: 'Remote event' }
+  ] });
+  await page.getByText('Aggiornato da disco').waitFor();
+  await click('Moduli API');
+  await click('GET /projects');
+  assert.equal(await field('Valore value').inputValue(), 'Orion');
+  assert.equal(await field('Descrizione header').inputValue(), 'Remote trace');
+  assert.equal(await field('Descrizione link').inputValue(), 'Remote link');
+  assert.equal(await field('Riepilogo callback').inputValue(), 'Remote event');
+  for (const kind of ['esempio', 'header', 'link', 'callback']) await click('Rimuovi ' + kind);
+  await save();
+  assert.deepEqual(await read(), original);
+});

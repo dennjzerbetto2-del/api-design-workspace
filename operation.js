@@ -1,3 +1,4 @@
+import { methods } from './models.js';
 import { globalForm } from './globals.js';
 
 function node(parent, tag, text) {
@@ -15,7 +16,7 @@ function section(parent, title) {
 
 function input(parent, title, value = '', choices) {
   const label = node(parent, 'label', title);
-  const control = node(label, choices ? 'select' : 'input');
+  const control = node(label, choices ? 'select' : title.startsWith('Descrizione') ? 'textarea' : 'input');
   control.setAttribute('aria-label', title);
   if (choices) {
     for (const [key, text] of Object.entries(choices)) control.add(new Option(text, key));
@@ -37,7 +38,7 @@ function optional(obj, key, value) {
 }
 
 export function operationForm(parent, operation, api, advanced, dirty) {
-  const { parameters, requestBody, responses, security, ...other } = operation;
+  const { parameters, requestBody, responses, security, callbacks, ...other } = operation;
   const readOther = advanced(parent, other);
   const root = node(parent, 'div');
   root.className = 'operation-fields global-fields';
@@ -107,14 +108,161 @@ export function operationForm(parent, operation, api, advanced, dirty) {
     }, optionalSchema);
   }
 
+  function named(panel, kind, label, values, render) {
+    const read = collection(panel, label, Object.entries(values ?? {}), (row, [key, data] = ['', {}]) => {
+      const name = input(row, 'Nome ' + label, key);
+      const entry = definition(row, kind, label, data, (box, value = {}) => render(box, value));
+      return () => [name.value.trim(), entry()];
+    });
+    return () => {
+      const pairs = read();
+      if (kind === 'headers') unique(pairs.map(([k, v]) => [k.toLowerCase(), v]), 'Header');
+      return pairs.length ? unique(pairs, 'Nome ' + label) : undefined;
+    };
+  }
+
+  function examples(panel, single, multiple) {
+    const box = section(panel, 'Esempi');
+    const mode = input(box, 'Modalità esempi', single === undefined ? 'named' : 'single', {
+      named: 'Esempi con nome', single: 'Esempio singolo'
+    });
+    const simple = node(box, 'fieldset');
+    const readSingle = advanced(simple, { example: single === undefined ? '' : single }, true);
+    const items = node(box, 'fieldset');
+    const readMany = named(items, 'examples', 'esempio', multiple, (row, data) => {
+      const { summary, description, externalValue, value, ...rest } = data;
+      const title = input(row, 'Riepilogo esempio', summary);
+      const desc = input(row, 'Descrizione esempio', description);
+      const source = input(row, 'Origine esempio', externalValue !== undefined ? 'url' :
+        value !== undefined || !Object.keys(data).length ? 'local' : 'none',
+        { local: 'Valore locale', url: 'URL esterno', none: 'Solo descrizione' });
+      const url = input(row, 'URL esempio', externalValue);
+      const local = node(row, 'fieldset');
+      const readValue = advanced(local, { value: value === undefined ? '' : value }, true);
+      source.onchange = () => {
+        url.parentElement.hidden = url.disabled = source.value !== 'url';
+        local.hidden = local.disabled = source.value !== 'local';
+      };
+      source.onchange();
+      return () => {
+        const result = { ...rest };
+        optional(result, 'summary', title.value);
+        optional(result, 'description', desc.value);
+        if (source.value === 'url') {
+          if (!url.value.trim()) throw Error('Indica un URL per l’esempio.');
+          result.externalValue = url.value.trim();
+        }
+        if (source.value === 'local') result.value = readValue().value;
+        return result;
+      };
+    });
+    mode.onchange = () => {
+      simple.hidden = simple.disabled = mode.value !== 'single';
+      items.hidden = items.disabled = mode.value !== 'named';
+    };
+    mode.onchange();
+    return result => {
+      if (mode.value === 'single') result.example = readSingle().example;
+      else optional(result, 'examples', readMany());
+    };
+  }
+
+  function headerForm(panel, data) {
+    const { description, schema, example, examples: many, ...rest } = data;
+    const desc = input(panel, 'Descrizione header', description);
+    const readSchema = rest.content ? null : schemaForm(panel, schema);
+    const writeExamples = examples(panel, example, many);
+    const more = extra(panel, rest);
+    return () => {
+      const result = more();
+      optional(result, 'description', desc.value);
+      if (readSchema) result.schema = readSchema();
+      writeExamples(result);
+      return result;
+    };
+  }
+
+  function linkForm(panel, data) {
+    const { description, operationId, operationRef, parameters, ...rest } = data;
+    const desc = input(panel, 'Descrizione link', description);
+    const mode = input(panel, 'Destinazione link', operationRef ? 'operationRef' : 'operationId',
+      { operationId: 'ID operazione', operationRef: 'Riferimento operazione' });
+    const destination = input(panel, 'Operazione collegata', operationRef ?? operationId);
+    const suggestions = node(panel, 'datalist');
+    suggestions.id = 'operations-' + crypto.randomUUID();
+    destination.setAttribute('list', suggestions.id);
+    function suggest() {
+      suggestions.replaceChildren();
+      for (const [path, item] of Object.entries(api.paths ?? {})) {
+        for (const method of methods) {
+          if (!item[method]) continue;
+          const ref = '#/paths/' + path.replaceAll('~', '~0').replaceAll('/', '~1') + '/' + method;
+          const value = mode.value === 'operationId' ? item[method].operationId : ref;
+          if (value) suggestions.append(new Option(method.toUpperCase() + ' ' + path, value));
+        }
+      }
+    }
+    suggest();
+    mode.onchange = () => { destination.value = ''; suggest(); };
+    const args = advanced(section(panel, 'Parametri link'), parameters ?? {});
+    const more = extra(panel, rest);
+    return () => {
+      const result = more();
+      if (!destination.value.trim()) throw Error('Indica la destinazione del link.');
+      result[mode.value] = destination.value.trim();
+      optional(result, 'description', desc.value);
+      const values = args();
+      if (Object.keys(values).length) result.parameters = values;
+      return result;
+    };
+  }
+
+  function callbackForm(panel, data) {
+    const pairs = Object.entries(data);
+    const extensions = pairs.filter(([key]) => key.startsWith('x-'));
+    const read = collection(panel, 'espressione', pairs.length ? pairs.filter(([key]) => !key.startsWith('x-')) : [undefined],
+      (row, [expression, item] = ['{$request.query.callbackUrl}', { post: { responses: { '204': { description: 'OK' } } } }]) => {
+        const key = input(row, 'Espressione callback', expression);
+        const first = methods.find(method => item[method]);
+        const rest = { ...item };
+        let build = () => ({});
+        if (first) {
+          delete rest[first];
+          const method = input(row, 'Metodo callback', first, Object.fromEntries(methods.map(m => [m, m.toUpperCase()])));
+          const { summary, ...operation } = item[first];
+          const title = input(row, 'Riepilogo callback', summary);
+          const readOperation = advanced(section(row, 'Operazione callback'), operation);
+          build = () => {
+            const result = readOperation();
+            optional(result, 'summary', title.value);
+            return { [method.value]: result };
+          };
+        }
+        const more = extra(row, rest);
+        return () => {
+          const values = more();
+          const primary = build();
+          if (Object.keys(primary).some(k => Object.hasOwn(values, k))) throw Error('Metodo callback duplicato.');
+          return [key.value.trim(), { ...values, ...primary }];
+        };
+      });
+    return () => {
+      const expressions = read();
+      if (!expressions.length) throw Error('Aggiungi una espressione al callback.');
+      return unique([...extensions, ...expressions], 'Espressione callback');
+    };
+  }
+
   function media(panel, content) {
     const read = collection(panel, 'formato', Object.entries(content ?? {}), (row, [mime, data] = ['application/json', { schema: { type: 'object' } }]) => {
       const name = input(row, 'Tipo di contenuto', mime);
-      const { schema, ...rest } = data;
+      const { schema, example, examples: many, ...rest } = data;
       const readSchema = schemaForm(row, schema, true);
+      const writeExamples = examples(row, example, many);
       const more = extra(row, rest);
       return () => {
         const result = more();
+        writeExamples(result);
         optional(result, 'schema', readSchema());
         return [name.value.trim(), result];
       };
@@ -131,7 +279,7 @@ export function operationForm(parent, operation, api, advanced, dirty) {
 
   const params = collection(section(root, 'Parametri'), 'parametro', parameters ?? [], (row, data) =>
     definition(row, 'parameters', 'parametro', data ?? {}, (panel, value = {}) => {
-      const { name, in: location, required, description, schema, ...rest } = value;
+      const { name, in: location, required, description, schema, example, examples: many, ...rest } = value;
       const key = input(panel, 'Nome parametro', name);
       const place = input(panel, 'Posizione', location ?? 'query', {
         query: 'Query', path: 'Percorso', header: 'Header', cookie: 'Cookie'
@@ -145,9 +293,11 @@ export function operationForm(parent, operation, api, advanced, dirty) {
       sync();
       const desc = input(panel, 'Descrizione parametro', description);
       const readSchema = rest.content ? null : schemaForm(panel, schema);
+      const writeExamples = examples(panel, example, many);
       const more = extra(panel, rest);
       return () => {
         const result = { ...more(), name: key.value.trim(), in: place.value };
+        writeExamples(result);
         if (!result.name) throw Error('Indica il nome del parametro.');
         if (mandatory.value === 'true' || required !== undefined) result.required = mandatory.value === 'true';
         optional(result, 'description', desc.value);
@@ -178,12 +328,16 @@ export function operationForm(parent, operation, api, advanced, dirty) {
     (row, [code, data] = ['', { description: '' }]) => {
       const status = input(row, 'Codice HTTP', code);
       const read = definition(row, 'responses', code || 'risposta', data, (panel, value = {}) => {
-        const { description, content, ...rest } = value;
+        const { description, content, headers, links, ...rest } = value;
         const desc = input(panel, 'Descrizione risposta', description);
         const formats = media(panel, content);
+        const readHeaders = named(section(panel, 'Header risposta'), 'headers', 'header', headers, headerForm);
+        const readLinks = named(section(panel, 'Link risposta'), 'links', 'link', links, linkForm);
         const more = extra(panel, rest);
         return () => {
           const result = { ...more(), description: desc.value };
+          optional(result, 'headers', readHeaders());
+          optional(result, 'links', readLinks());
           const types = formats();
           if (Object.keys(types).length) result.content = types;
           return result;
@@ -196,6 +350,7 @@ export function operationForm(parent, operation, api, advanced, dirty) {
       };
     });
 
+  const readCallbacks = named(section(root, 'Callback endpoint'), 'callbacks', 'callback', callbacks, callbackForm);
   const auth = section(root, 'Sicurezza endpoint');
   const mode = input(auth, 'Sicurezza', security === undefined ? 'inherit' : security.length ? 'custom' : 'public', {
     inherit: 'Eredita dalla API', public: 'Accesso pubblico', custom: 'Requisiti specifici'
@@ -208,9 +363,10 @@ export function operationForm(parent, operation, api, advanced, dirty) {
 
   return () => {
     const result = readOther();
-    for (const key of ['parameters', 'requestBody', 'responses', 'security']) {
+    for (const key of ['parameters', 'requestBody', 'responses', 'security', 'callbacks']) {
       if (Object.hasOwn(result, key)) throw Error('Usa il modulo dedicato per ' + key);
     }
+    optional(result, 'callbacks', readCallbacks());
     const values = params();
     const seen = new Set();
     for (const param of values) {
