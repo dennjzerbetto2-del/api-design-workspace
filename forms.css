@@ -42,3 +42,7 @@
 #forms .global-fields summary { cursor:pointer; padding:10px 0; color:#146553; font-weight:600 }
 #forms .global-fields fieldset { border:1px solid #ccdce2; border-radius:8px; margin-top:14px }
 #forms .global-fields .row button:last-child { margin-left:auto }
+#forms .operation-fields > fieldset { margin:20px 0; min-width:0; padding:16px }
+#forms .operation-fields legend { color:#14594d; font-weight:700; padding:0 6px }
+#forms .operation-fields fieldset fieldset { min-width:0; margin:8px 0; background:#fff }
+#forms .operation-fields .field > button:last-child { color:#983436 }

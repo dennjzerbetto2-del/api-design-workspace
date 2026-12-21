@@ -518,7 +518,7 @@ test('visual forms exchange endpoint and component changes with live MCP', { tim
   await field('Percorso').fill('/projects');
   await field('Valore summary').fill('Create project');
   await field('Tipo di 200').selectOption('ref');
-  await field('Valore 200').fill('#/components/responses/Created');
+  await field('Valore 200').selectOption('#/components/responses/Created');
   await click('Conferma voce');
   await save();
   assert.match(await call('list_operations'), /POST/);
@@ -633,4 +633,83 @@ test('global forms synchronize all five sections with live MCP', { timeout: 9000
   assert.deepEqual(updated.tags, []);
   assert.ok(!Object.hasOwn(updated, 'externalDocs'));
   assert.deepEqual(updated.security, root.security);
+});
+
+test('endpoint forms round-trip parameters, body, responses and security through MCP', { timeout: 90000 }, async t => {
+  const { base, client } = await workspace(t);
+  const edit = await revisionClient(client);
+  await edit('add_security_scheme', {
+    name: 'WriteKey', securityScheme: { type: 'apiKey', in: 'header', name: 'X-Write' }
+  });
+  await edit('edit_entries', { edits: [{ action: 'add', path: ['security'], value: [{ WriteKey: [] }] }] });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  await page.goto(base);
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const field = name => page.getByLabel(name, { exact: true });
+  const save = async () => {
+    await click('Conferma voce');
+    await click('Applica all’editor');
+    await page.locator('#forms').waitFor({ state: 'hidden' });
+    await click('Salva openapi.yaml');
+    await page.getByText('Salvato su disco').waitFor();
+  };
+  const read = async () => {
+    const result = await client.callTool({ name: 'get_entry', arguments: { path: ['paths', '/projects'] } });
+    return result.structuredContent.value;
+  };
+  const previous = await read();
+  await page.getByRole('heading', { name: /Workspace Catalog/ }).waitFor();
+  await click('Moduli API');
+  await field('Metodo').selectOption('post');
+  await field('Percorso').fill('/projects');
+  await field('Valore summary').fill('Create project');
+  await click('+ Aggiungi parametro');
+  await field('Nome parametro').fill('trace');
+  await field('Posizione').selectOption('header');
+  await field('Parametro obbligatorio').selectOption('true');
+  await field('Tipo di corpo richiesta').selectOption('inline');
+  await field('Descrizione corpo').fill('Input');
+  await field('Corpo obbligatorio').selectOption('true');
+  await field('Codice HTTP').fill('201');
+  await field('Descrizione risposta').fill('Created');
+  await field('Sicurezza').selectOption('custom');
+  await click('+ Aggiungi alternativa');
+  await field('WriteKey').check();
+  await save();
+  const { get, post } = await read();
+  assert.deepEqual(get, previous.get);
+  assert.deepEqual(post.parameters, [{ name: 'trace', in: 'header', required: true, schema: { type: 'string' } }]);
+  assert.equal(post.requestBody.content['application/json'].schema.type, 'object');
+  assert.equal(post.requestBody.required, true);
+  assert.equal(post.responses['201'].description, 'Created');
+  assert.deepEqual(post.security, [{ WriteKey: [] }]);
+  const remote = await revisionClient(client);
+  await remote('update_endpoint', { path: '/projects', method: 'post', changes: {
+    parameters: [{ ...post.parameters[0], name: 'X-Trace' }],
+    requestBody: { ...post.requestBody, description: 'From MCP' },
+    responses: { '202': { description: 'Accepted' } }, security: []
+  } });
+  await page.getByText('Aggiornato da disco').waitFor();
+  await click('Moduli API');
+  await click('POST /projects');
+  assert.equal(await field('Nome parametro').inputValue(), 'X-Trace');
+  assert.equal(await field('Descrizione corpo').inputValue(), 'From MCP');
+  assert.equal(await field('Codice HTTP').inputValue(), '202');
+  assert.equal(await field('Sicurezza').inputValue(), 'public');
+  await click('Rimuovi parametro');
+  await field('Tipo di corpo richiesta').selectOption('none');
+  await field('Sicurezza').selectOption('inherit');
+  await click('Rimuovi risposta');
+  await click('Conferma voce');
+  await page.getByText('Aggiungi almeno una risposta.').waitFor();
+  await click('+ Aggiungi risposta');
+  await field('Codice HTTP').fill('204');
+  await field('Descrizione risposta').fill('Done');
+  await save();
+  const final = await read();
+  assert.deepEqual(final.get, previous.get);
+  assert.deepEqual(final.post, { summary: 'Create project', responses: { '204': { description: 'Done' } } });
 });

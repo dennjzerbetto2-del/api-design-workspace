@@ -1,3 +1,4 @@
+import { operationForm } from './operation.js';
 import { globalSections, globalForm, stageGlobal } from './globals.js';
 import { parseDocument } from 'yaml';
 import { methods, categories, records, stage, template } from './models.js';
@@ -169,7 +170,9 @@ export function initForms(editor, message) {
     }
     const first = Object.values(api.paths ?? {}).flatMap(item => methods.map(m => item?.[m]?.operationId)).find(Boolean);
     const value = path ? path.reduce((obj, key) => obj[key], api) : template(section, first);
-    read = group(content, value, refs, dirty);
+    read = endpoint
+      ? operationForm(content, value, api, (panel, data) => group(panel, data, refs, dirty), dirty)
+      : group(content, value, refs, dirty);
     record.scrollTop = 0;
   }
   byId('visual').disabled = false;
