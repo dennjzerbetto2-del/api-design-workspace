@@ -46,3 +46,7 @@
 #forms .operation-fields legend { color:#14594d; font-weight:700; padding:0 6px }
 #forms .operation-fields fieldset fieldset { min-width:0; margin:8px 0; background:#fff }
 #forms .operation-fields .field > button:last-child { color:#983436 }
+#forms .path-fields { border:0; padding:0; margin:0; min-width:0 }
+#forms .reference-panel { margin:12px 0; padding:12px; background:#edf6ff; border-left:3px solid #347198; overflow-wrap:anywhere }
+#forms .reference-panel p { margin:0 0 8px }
+#forms .reference-panel button { margin-top:10px }

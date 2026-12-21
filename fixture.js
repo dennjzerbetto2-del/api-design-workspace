@@ -13,6 +13,7 @@ export async function workspace(t) {
   await copyFile('server.js', dir + '/server.js');
   await copyFile('contract.js', dir + '/contract.js');
   await copyFile('sections.js', dir + '/sections.js');
+  await copyFile('path-refs.js', dir + '/path-refs.js');
   const http = createApp(file).listen(0, '127.0.0.1');
   t.after(() => http.close());
   await once(http, 'listening');

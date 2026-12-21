@@ -57,3 +57,28 @@ test('shared path edits preserve operations, extensions and comments', () => {
   assert.deepEqual(added.toJS().paths['/new'], { description: 'New' });
   assert.ok(!initial.hasIn(['paths', '/new']));
 });
+
+test('path references support chains, escapes and independent copies', async () => {
+  const { pointer, target } = await import('./path-refs.js');
+  const { setReference, detach } = await import('./models.js');
+  const doc = parseDocument(await readFile('openapi.yaml', 'utf8'));
+  const route = '/a/b~c';
+  const alias = setReference(doc, route, '#/paths/~1projects', true);
+  const ref = pointer(['paths', route]);
+  assert.equal(ref, '#/paths/~1a~1b~0c');
+  const chain = setReference(alias, '/second', ref, true);
+  assert.throws(() => setReference(chain, route, '#/paths/~1second', false), /circolare/);
+  assert.throws(() => setReference(chain, route, '#/paths/~1missing', false), /mancante/);
+  assert.throws(() => setReference(chain, route, 'other.yaml#/paths/~1x', false), /esterno/);
+  assert.deepEqual(target(chain.toJS(), '/second').keys, ['paths', '/projects']);
+  const edited = stagePath(chain, '/second', { summary: 'Shared' });
+  assert.equal(edited.getIn(['paths', '/projects', 'summary']), 'Shared');
+  assert.equal(edited.getIn(['paths', '/second', '$ref']), ref);
+  const local = stagePath(detach(edited, '/second'), '/second', { summary: 'Local' });
+  assert.equal(local.getIn(['paths', '/projects', 'summary']), 'Shared');
+  assert.equal(local.getIn(['paths', '/second', 'get', 'operationId']), 'listProjectsCopy1');
+  const component = { paths: { '/a': { $ref: '#/components/pathItems/A' } },
+    components: { pathItems: { A: { summary: 'Reusable' } } } };
+  assert.equal(target(component, '/a').item.summary, 'Reusable');
+  await validateContract(local.toString());
+});

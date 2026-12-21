@@ -1,3 +1,4 @@
+import { target, lookup, sharedRoutes } from './path-refs.js';
 export const methods = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace'];
 export const categories = {
   paths: 'Endpoint', schemas: 'Schemi', parameters: 'Parametri', responses: 'Risposte',
@@ -29,21 +30,31 @@ export function records(doc, category) {
       label: name, path: ['components', category, name]
     }));
   }
-  return Object.entries(root.paths ?? {}).flatMap(([route, item]) =>
-    methods.filter(method => item?.[method]).map(method => ({
+  return Object.keys(root.paths ?? {}).filter(route => route.startsWith('/')).flatMap(route => {
+    const { item } = lookup(root, route);
+    return methods.filter(method => item?.[method]).map(method => ({
       label: method.toUpperCase() + ' ' + route, path: ['paths', route, method]
-    }))
-  );
+    }));
+  });
 }
 
 export function stage(doc, previous, next, value) {
   const copy = doc.clone();
+  const api = doc.toJS();
+  function resolved(path) {
+    if (path?.[0] !== 'paths' || !api.paths?.[path[1]]) return path;
+    return [...target(api, path[1]).keys, path[2]];
+  }
+  previous = resolved(previous);
+  next = resolved(next);
   const moving = JSON.stringify(previous) !== JSON.stringify(next);
   if (next && moving && copy.hasIn(next)) throw Error('Questa voce esiste già.');
   if (previous && moving) {
     copy.deleteIn(previous);
     const parent = previous.slice(0, -1);
-    if (!copy.getIn(parent).items.length) copy.deleteIn(parent);
+    const cleanup = parent[0] === 'components' && parent.length === 2 ||
+      parent[0] === 'paths' && parent[1].startsWith('/') && sharedRoutes(api, parent).length === 1;
+    if (cleanup && !copy.getIn(parent).items.length) copy.deleteIn(parent);
   }
   if (next) copy.setIn(next, copy.createNode(value));
   return copy;
@@ -53,7 +64,7 @@ export function stage(doc, previous, next, value) {
 export function stagePath(doc, route, fields, create = false) {
   if (!/^\/[^?#\s]*$/.test(route)) throw Error('Usa un percorso che inizi con / e senza query.');
   const copy = doc.clone();
-  const key = ['paths', route];
+  const key = create ? ['paths', route] : target(doc.toJS(), route).keys;
   if (create && copy.hasIn(key)) throw Error('Percorso già presente. Selezionalo nella lista.');
   if (create) copy.setIn(key, copy.createNode({}));
   const item = copy.getIn(key);
@@ -62,5 +73,40 @@ export function stagePath(doc, route, fields, create = false) {
     if (fields[name] === undefined) item.delete(name);
     else item.set(name, copy.createNode(fields[name]));
   }
+  return copy;
+}
+
+export function setReference(doc, route, ref, create) {
+  if (!/^\/[^?#\s]*$/.test(route)) throw Error('Percorso non valido.');
+  const copy = doc.clone();
+  const key = ['paths', route];
+  if (create && copy.hasIn(key)) throw Error('Percorso già presente.');
+  if (create) copy.setIn(key, copy.createNode({ $ref: ref }));
+  else copy.setIn([...key, '$ref'], ref);
+  target(copy.toJS(), route);
+  return copy;
+}
+
+export function detach(doc, route) {
+  const copy = doc.clone();
+  const api = doc.toJS();
+  const { keys } = target(api, route);
+  const item = copy.getIn(keys).clone();
+  if (sharedRoutes(api, keys).length > 1) {
+    const ids = new Set(records(doc, 'paths').map(({ path }) =>
+      target(api, path[1]).item[path[2]].operationId));
+    for (const method of methods) {
+      const id = item.getIn([method, 'operationId']);
+      if (!id) continue;
+      let index = 1;
+      while (ids.has(id + 'Copy' + index)) index++;
+      item.setIn([method, 'operationId'], id + 'Copy' + index);
+      ids.add(id + 'Copy' + index);
+    }
+  }
+  for (const pair of doc.getIn(['paths', route]).items) {
+    if (String(pair.key).startsWith('x-')) item.set(pair.key.value, pair.value?.clone());
+  }
+  copy.setIn(['paths', route], item);
   return copy;
 }

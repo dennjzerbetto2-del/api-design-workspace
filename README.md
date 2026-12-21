@@ -41,7 +41,7 @@ Chiedi al client di elencare le operazioni con list_operations, leggere
 il documento con read_openapi o verificarlo con validate_openapi.
 Ogni chiamata rilegge il file salvato. Le modifiche nel browser restano
 locali fino al salvataggio. Il server MCP non richiede riavvio. Usa un singolo documento con percorsi
-definiti direttamente in paths. I riferimenti esterni non vengono risolti.
+definiti direttamente in paths o tramite riferimenti locali. I riferimenti esterni non vengono risolti.
 
 ## Test nel browser
 
@@ -99,8 +99,7 @@ questi argomenti, sostituendo il segnaposto con la revisione corrente.
 Per rinominarne la descrizione breve usa update_endpoint con gli stessi
 path e method, la nuova revision e `"changes": {"summary": "Service status"}`.
 Gli oggetti annidati come responses vengono sostituiti per intero se forniti.
-Sono supportati percorsi definiti direttamente in paths, senza riferimenti
-a Path Item. Il server modifica l'albero YAML, valida e salva atomicamente
+I percorsi con riferimento locale modificano la destinazione condivisa. Il server modifica l'albero YAML, valida e salva atomicamente
 il file. La serializzazione può normalizzare la formattazione.
 
 ## Schemi in components/schemas via MCP
@@ -580,9 +579,8 @@ l'aggiornamento dell'editor e riapri i moduli.
 
 ## Impostazioni condivise a livello di percorso
 
-Apri **Moduli API → Percorsi condivisi**. Scegli un percorso definito
-direttamente in paths oppure usa **+ Nuova voce** per crearne uno.
-I percorsi definiti tramite un riferimento $ref sono esclusi dalla lista.
+Apri **Moduli API → Percorsi condivisi**. Scegli un percorso dalla lista
+oppure usa **+ Nuova voce** per crearne uno.
 
 - **Metadati percorso** mostra i metodi presenti e permette di impostare
   riepilogo e descrizione. Svuota un campo per rimuoverlo.
@@ -602,3 +600,28 @@ Premi **Conferma voce** per inserire le modifiche nella bozza, poi
 **Applica all’editor** e **Salva openapi.yaml**. MCP legge il percorso
 con get_entry e `"path":["paths","/projects"]`. Dopo una modifica esterna
 tramite edit_entries, attendi l'aggiornamento dell'editor e riapri i moduli.
+
+### Percorsi con riferimento locale
+
+In **Percorsi condivisi** crea una voce con un percorso nuovo, ad esempio
+`/alias`, e scegli una destinazione in **Riferimento percorso**, ad esempio
+`#/paths/~1projects`. Conferma la voce. Puoi cambiare il riferimento o
+eliminare la voce con **Elimina riferimento**. La destinazione rimane intatta.
+Usa riferimenti JSON Pointer locali con ~1 per lo slash e ~0 per la tilde.
+
+Le schede **Percorsi condivisi** ed **Endpoint** indicano la destinazione
+e i percorsi coinvolti. Modificare un percorso collegato aggiorna la
+definizione condivisa. Per separarlo prima di modificarlo scegli
+**Crea copia indipendente**. Gli operationId condivisi ricevono un suffisso
+come Copy1 per distinguerli. Controlla i link che devono puntare alla copia.
+
+Anche list_operations e gli strumenti MCP add_endpoint, update_endpoint e
+delete_endpoint seguono i riferimenti locali. get_entry ed edit_entries
+operano sul documento letterale e permettono di leggere o cambiare il
+campo $ref. Le modifiche salvate sono visibili dopo la sincronizzazione.
+
+Il modulo risolve le catene locali in paths, nelle estensioni x- e in
+components/pathItems per OpenAPI 3.1. Non espande riferimenti esterni o
+percorsi che combinano un riferimento e campi locali diversi dalle estensioni.
+In questi casi mostra il riferimento e consente di rimuoverlo. Le destinazioni
+mancanti e le catene circolari vengono segnalate.

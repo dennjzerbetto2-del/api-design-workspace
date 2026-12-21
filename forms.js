@@ -1,7 +1,8 @@
+import { lookup, pointer, sharedRoutes } from './path-refs.js';
 import { operationForm } from './operation.js';
 import { globalSections, globalForm, stageGlobal } from './globals.js';
 import { parseDocument } from 'yaml';
-import { methods, categories, records, stage, stagePath, template } from './models.js';
+import { methods, categories, records, stage, stagePath, template, setReference, detach } from './models.js';
 
 const byId = id => document.getElementById(id);
 function element(tag, text, cls) {
@@ -117,7 +118,7 @@ export function initForms(editor, message) {
   const identifier = byId('identifier');
   const verb = byId('verb');
   const current = () => editor.specSelectors.specStr();
-  let doc, original, path, read, pending, changed, section;
+  let doc, original, path, read, pending, changed, section, reference;
   const refs = element('datalist');
   refs.id = 'availableRefs';
   dialog.append(refs);
@@ -146,7 +147,7 @@ export function initForms(editor, message) {
     const shared = section === 'sharedPaths';
     const api = doc.toJS();
     const entries = shared ? Object.entries(api.paths ?? {})
-      .filter(([route, item]) => route.startsWith('/') && !item?.$ref)
+      .filter(([route]) => route.startsWith('/'))
       .map(([route]) => ({ label: route, path: ['paths', route] }))
       : global ? [] : records(doc, section);
     for (const item of entries) {
@@ -178,11 +179,62 @@ export function initForms(editor, message) {
       read = globalForm(content, section, api, (parent, value) => group(parent, value, refs, dirty), dirty);
       return;
     }
+    reference = null;
+    const item = (shared || endpoint) && path ? lookup(api, path[1]) : null;
+    const ref = item && api.paths[path[1]].$ref;
+    const panel = element('div', undefined, 'reference-panel');
+    if (item?.keys) {
+      const routes = sharedRoutes(api, item.keys);
+      if (ref || routes.length > 1) {
+        panel.append(element('p', 'Destinazione ' + pointer(item.keys)),
+          element('p', 'Le modifiche interessano ' + routes.join(', ')));
+      }
+    }
+    if (shared && (!path || ref)) {
+      reference = element('input');
+      reference.setAttribute('aria-label', 'Riferimento percorso');
+      reference.placeholder = 'Lascia vuoto per un percorso locale';
+      reference.value = ref || '';
+      const choices = element('datalist');
+      choices.id = 'pathTargets';
+      reference.setAttribute('list', choices.id);
+      for (const route of Object.keys(api.paths ?? {})) {
+        if (route !== path?.[1] && route.startsWith('/')) choices.append(new Option(pointer(['paths', route])));
+      }
+      for (const key of Object.keys(api.components?.pathItems ?? {})) {
+        choices.append(new Option(pointer(['components', 'pathItems', key])));
+      }
+      const label = element('label', 'Riferimento percorso');
+      label.append(reference);
+      panel.append(label, choices);
+      if (path) {
+        byId('deleteItem').textContent = 'Elimina riferimento';
+        if (item.keys) panel.append(element('p', 'La copia assegna nuovi ID alle operazioni condivise.'), button('Crea copia indipendente', () => {
+          if (!leave()) return;
+          doc = detach(doc, path[1]);
+          changed = true;
+          show(path);
+        }));
+      }
+    }
+    if (panel.childNodes.length || item?.error) content.append(panel);
+    if (item?.error) {
+      panel.append(element('p', item.error));
+      read = () => { throw Error(item.error); };
+      return;
+    }
+    const fields = element('fieldset', undefined, 'path-fields');
+    content.append(fields);
+    if (reference) {
+      reference.oninput = () => {
+        fields.disabled = fields.hidden = reference.value.trim() !== (ref || '');
+      };
+    }
     const first = Object.values(api.paths ?? {}).flatMap(item => methods.map(m => item?.[m]?.operationId)).find(Boolean);
-    const value = path ? path.reduce((obj, key) => obj[key], api) : shared ? {} : template(section, first);
+    const value = item ? (shared ? item.item : item.item[path[2]]) : path ? path.reduce((obj, key) => obj[key], api) : shared ? {} : template(section, first);
     read = endpoint || shared
-      ? operationForm(content, value, api, (panel, data, fixed) => group(panel, data, refs, dirty, fixed), dirty, path, shared)
-      : group(content, value, refs, dirty);
+      ? operationForm(fields, value, api, (panel, data, fixed) => group(panel, data, refs, dirty, fixed), dirty, endpoint && item ? [...item.keys, path[2]] : path, shared)
+      : group(fields, value, refs, dirty);
     record.scrollTop = 0;
   }
   byId('visual').disabled = false;
@@ -211,7 +263,11 @@ export function initForms(editor, message) {
       }
       const key = identifier.value.trim();
       if (section === 'sharedPaths') {
-        doc = stagePath(doc, key, read(), !path);
+        const ref = reference?.value.trim();
+        if (reference && ref !== (path ? doc.getIn([...path, '$ref']) : '')) {
+          if (!ref) throw Error('Per scollegare il riferimento usa Crea copia indipendente.');
+          doc = setReference(doc, key, ref, !path);
+        } else doc = stagePath(doc, key, read(), !path);
         changed = true;
         show(['paths', key]);
         return;
@@ -221,6 +277,8 @@ export function initForms(editor, message) {
         throw Error(endpoint ? 'Usa un percorso che inizi con / e senza query.' : 'Usa lettere, numeri, punti, trattini o underscore.');
       }
       const next = endpoint ? ['paths', key, verb.value] : ['components', section, key];
+      if (endpoint && key !== path?.[1] && doc.hasIn(['paths', key, '$ref']) &&
+          !confirm('Modificare la definizione condivisa di ' + key + '?')) return;
       doc = stage(doc, path, next, read());
       changed = true;
       show(next);
@@ -228,6 +286,13 @@ export function initForms(editor, message) {
   };
   byId('deleteItem').onclick = () => {
     if (section === 'sharedPaths') {
+      if (doc.hasIn([...path, '$ref'])) {
+        if (!confirm('Eliminare il riferimento ' + path[1] + ' mantenendo la destinazione?')) return;
+        doc.deleteIn(path);
+        changed = true;
+        show();
+        return;
+      }
       if (!confirm('Rimuovere le impostazioni condivise di ' + path[1] + ' mantenendo tutti i metodi?')) return;
       doc = stagePath(doc, path[1], {});
       changed = true;

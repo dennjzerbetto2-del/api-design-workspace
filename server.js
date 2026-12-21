@@ -1,3 +1,4 @@
+import { target as pathTarget, lookup, sharedRoutes } from './path-refs.js';
 import { locate, change } from './sections.js';
 import { parseDocument, isMap } from 'yaml';
 import { z } from 'zod';
@@ -50,11 +51,12 @@ tool('validate_openapi', 'Validate the saved single-file contract', async () => 
 
 tool('list_operations', 'List HTTP methods, paths and operation IDs', async () => {
   const api = await SwaggerParser.parse(fileURLToPath(file));
-  return JSON.stringify(Object.entries(api.paths).flatMap(([path, item]) =>
-    methods.filter(method => item[method]).map(method => ({
+  return JSON.stringify(Object.keys(api.paths ?? {}).filter(path => path.startsWith('/')).flatMap(path => {
+    const { item } = lookup(api, path);
+    return methods.filter(method => item?.[method]).map(method => ({
       method: method.toUpperCase(), path, operationId: item[method].operationId
-    }))
-  ));
+    }));
+  }));
 });
 
 const methods = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
@@ -92,12 +94,13 @@ function updateFields(doc, key, changes) {
 
 function endpointTool(action, description, inputSchema) {
   server.registerTool(action + '_endpoint', {
-    description,
+    description: description + ' Local path references edit the shared target for all aliases.',
     annotations: { readOnlyHint: false, destructiveHint: action !== 'add', openWorldHint: false },
     inputSchema: { ...target, ...inputSchema }
   }, async ({ path, method, revision: expected, operation, changes }) =>
     editContract(expected, method.toUpperCase() + ' ' + path, doc => {
-      const parent = ['paths', path];
+      const api = doc.toJS();
+      const parent = api.paths?.[path] ? pathTarget(api, path).keys : ['paths', path];
       const key = [...parent, method.toLowerCase()];
       const item = doc.getIn(parent);
       if (item !== undefined && (!isMap(item) || item.has('$ref'))) {
@@ -111,7 +114,8 @@ function endpointTool(action, description, inputSchema) {
         if (!exists) throw Error('Endpoint not found');
         if (action === 'delete') {
           doc.deleteIn(key);
-          if (!item.items.length) doc.deleteIn(parent);
+          if (!item.items.length && parent[0] === 'paths' && parent[1].startsWith('/') &&
+              sharedRoutes(api, parent).length === 1) doc.deleteIn(parent);
         } else {
           updateFields(doc, key, changes);
         }
