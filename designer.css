@@ -1,0 +1,23 @@
+header { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+header strong { margin-right:12px; font-size:15px }
+#design,#designer button { font:600 13px system-ui; padding:7px 12px; border:1px solid #ccd7df; background:white; color:#20354b; border-radius:6px; cursor:pointer }
+#design { background:#294158; border-color:#54718d; color:white }
+#designer { width:min(940px,94vw); padding:0; border:0; border-radius:14px; color:#20354b; font:14px system-ui; box-shadow:0 20px 70px #11284050 }
+#designer::backdrop { background:#0a1c30a8 }
+#designer .top,#designer footer { display:flex; justify-content:space-between; align-items:center; padding:14px 20px; border-block:1px solid #e0e7ed; gap:8px }
+#designer strong { font-size:18px }
+#designer footer { color:#526579; font-size:13px }
+#designer .columns { display:grid; grid-template-columns:35% 65%; height:60vh }
+#designer aside,#designer section { padding:18px; overflow:auto }
+#designer aside { background:#f2f6fa }
+#designer nav button { display:block; border:0; text-align:left; width:100%; overflow-wrap:anywhere; background:transparent; font-weight:500 }
+#designer button:hover,#designer nav button[aria-current=true] { background:#dcebf7; color:#14496a }
+#designer .primary { background:#146553; color:white; border-color:#146553 }
+#designer button:disabled { opacity:.5; cursor:default }
+#designer #remove,#designer #feedback { color:#b03636 }
+#designer input,#designer textarea { box-sizing:border-box; width:100%; border:1px solid #bacbd8; border-radius:6px; padding:10px; margin:6px 0 12px; font:14px system-ui }
+#designer textarea { height:21vh; font:14px/1.5 monospace; resize:vertical }
+#designer h2 { margin:6px 0 14px; overflow-wrap:anywhere }
+#designer label { display:block; font-weight:600; margin-top:14px }
+#designer small { color:#526579; overflow-wrap:anywhere }
+@media(max-width:620px){#designer .columns{grid-template-columns:100%;grid-template-rows:32% 68%}}

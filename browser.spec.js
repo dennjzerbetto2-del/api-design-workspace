@@ -460,3 +460,33 @@ test('Swagger Editor synchronizes reusable callbacks without a reload', async t 
   await editor.getByText(/listProjects/).first().waitFor();
   await operation.waitFor();
 });
+
+test('structured editor saves a title and a new field visible to MCP', async t => {
+  const { base, client, call } = await workspace(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  await page.goto(base);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.getByRole('heading', { name: /Workspace Catalog/ }).waitFor();
+  await button('Struttura API').click();
+  await page.locator('#filter').fill('title');
+  await button('title').click();
+  await page.getByLabel('Testo', { exact: true }).fill('Catalogo prodotti');
+  await button('Conferma voce').click();
+  await page.locator('#filter').fill('');
+  await button('info').click();
+  await button('Aggiungi voce').click();
+  await page.getByLabel('Chiave').fill('description');
+  await page.getByLabel('Valore YAML').fill('Descrizione di prova');
+  await button('Conferma voce').click();
+  await button('Applica all’editor').click();
+  await page.getByRole('heading', { name: /Catalogo prodotti/ }).waitFor();
+  assert.match(await call('read_openapi'), /Workspace Catalog/);
+  await button('Salva openapi.yaml').click();
+  await page.getByText('Salvato su disco').waitFor();
+  const result = await client.callTool({ name: 'get_entry', arguments: { path: ['info'] } });
+  assert.equal(result.structuredContent.value.title, 'Catalogo prodotti');
+  assert.equal(result.structuredContent.value.description, 'Descrizione di prova');
+});

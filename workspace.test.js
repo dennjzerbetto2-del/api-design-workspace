@@ -384,3 +384,42 @@ test('callback tools preserve other expressions and reject broken references', a
   assert.doesNotMatch(await call('read_openapi'), /callbacks:/);
   assert.match(await call('list_operations'), /listProjects/);
 });
+
+test('targeted MCP reads and atomic edits support metadata, arrays and literal route keys', async t => {
+  const { client, call } = await workspace(t);
+  const read = async (path, name = 'get_entry') => {
+    const result = await client.callTool({ name, arguments: { path } });
+    assert.ok(!result.isError, result.content[0].text);
+    return result.structuredContent;
+  };
+  assert.ok((await read([], 'list_entries')).value.includes('info'));
+  const edit = await revisionClient(client);
+  const path = ['paths', '/projects', 'get', 'summary'];
+  const revision = await edit('edit_entries', { edits: [
+    { action: 'replace', path, value: 'Browse' },
+    { action: 'add', path: ['servers'], value: [{ url: '/v1' }] },
+    { action: 'add', path: ['servers', 1], value: { url: '/v2' } },
+    { action: 'remove', path: ['servers', 0] },
+    { action: 'add', path: ['tags'], value: [{ name: 'Catalog' }] },
+    { action: 'add', path: ['security'], value: [] }
+  ] });
+  assert.deepEqual(await read(path), { revision, value: 'Browse' });
+  assert.equal((await read(['servers', 0, 'url'])).value, '/v2');
+  const before = await call('read_openapi');
+  await assert.rejects(edit('edit_entries', { edits: [
+    { action: 'replace', path, value: 'Discard' },
+    { action: 'remove', path: ['info', 'title'] }
+  ] }), /Invalid OpenAPI/);
+  assert.equal(await call('read_openapi'), before);
+});
+
+test('targeted updates accept unquoted HTTP status keys without creating duplicates', async t => {
+  const { client, call } = await workspace(t);
+  const edit = await revisionClient(client);
+  const yaml = (await call('read_openapi')).replace("'200':", '200:');
+  await edit('save_openapi', { yaml });
+  const path = ['paths', '/projects', 'get', 'responses', '200'];
+  await edit('edit_entries', { edits: [{ action: 'replace', path: [...path, 'description'], value: 'Updated' }] });
+  await assert.rejects(edit('edit_entries', { edits: [{ action: 'add', path, value: {} }] }), /already exists/);
+  assert.match(await call('read_openapi'), /description: Updated/);
+});
