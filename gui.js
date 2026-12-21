@@ -1,6 +1,6 @@
 import express from 'express';
 import { readFile } from 'node:fs/promises';
-import { revision, saveContract, SaveError } from './contract.js';
+import { revision, saveContract, validateContract, SaveError } from './contract.js';
 
 export function createApp(file = import.meta.dirname + '/openapi.yaml') {
   const app = express();
@@ -25,8 +25,19 @@ export function createApp(file = import.meta.dirname + '/openapi.yaml') {
     }
   });
 
+  app.post('/validate', express.text({ limit: '1mb' }), async (req, res) => {
+    if (!req.is('text/plain')) return res.sendStatus(415);
+    try {
+      await validateContract(req.body);
+      res.sendStatus(204);
+    } catch (error) {
+      if (error instanceof SaveError) return res.status(error.status).send(error.message);
+      throw error;
+    }
+  });
+
   app.use('/yaml', express.static(import.meta.dirname + '/node_modules/yaml/browser'));
-  for (const asset of ['designer.js', 'designer.css', 'sections.js']) {
+  for (const asset of ['forms.js', 'models.js', 'forms.css', 'designer.js', 'designer.css', 'sections.js']) {
     app.get('/' + asset, (_, res) => res.sendFile(import.meta.dirname + '/' + asset));
   }
   app.get('/', (_, res) => res.sendFile(import.meta.dirname + '/index.html'));

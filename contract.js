@@ -44,7 +44,7 @@ function checkSecurityRequirements(api) {
   for (const callback of Object.values(api.components?.callbacks ?? {})) paths(callback);
 }
 
-export async function saveContract(file, text, expected) {
+export async function validateContract(text) {
   if (Buffer.byteLength(text) > 1024 * 1024) throw new SaveError(413, 'Maximum size is 1 MiB');
   try {
     const document = load(text, { schema: JSON_SCHEMA });
@@ -67,6 +67,10 @@ export async function saveContract(file, text, expected) {
     throw new SaveError(422, 'Invalid OpenAPI document');
   }
 
+}
+
+export async function saveContract(file, text, expected) {
+  await validateContract(text);
   // GUI and stdio servers run in separate processes. Serialize compare-and-replace.
   const lock = file + '.lock';
   const temp = file + '.' + randomUUID();

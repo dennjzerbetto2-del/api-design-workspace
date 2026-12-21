@@ -1,0 +1,37 @@
+#visual, #forms button { border:1px solid #bbcbd5; border-radius:7px; padding:8px 13px; font:600 13px system-ui; color:#204358; background:white; cursor:pointer }
+#visual, #forms .primary { color:white; background:#126355; border-color:#126355 }
+#visual { background:#23594f; border-color:#56988b }
+#forms { width:min(1040px,96vw); border:none; padding:0; border-radius:16px; color:#183449; font:14px system-ui; box-shadow:0 24px 80px #09203066 }
+#forms::backdrop { background:#0a1c30aa }
+#forms .bar, #forms .row, #forms .identity { display:flex; align-items:center; gap:10px }
+#forms .bar { padding:14px 22px; justify-content:space-between; border-block:1px solid #dfe7ed }
+#forms strong { font-size:19px }
+#forms .layout { display:grid; grid-template-columns:26% 74%; height:67vh }
+#forms aside, #record { padding:20px; overflow:auto }
+#forms aside { background:#f0f5f8 }
+#forms label { font-weight:600 }
+#forms input, #forms select, #forms textarea { box-sizing:border-box; width:100%; min-width:0; font:14px system-ui; padding:8px 10px; border:1px solid #bcced9; background:white; border-radius:6px; color:#102e41 }
+#forms textarea { resize:vertical; display:block }
+#forms label :is(input,select) { margin-top:6px }
+#forms .identity label:last-child { flex:1 }
+#forms h2 { margin:0 0 18px; font-size:20px }
+#forms .field { border-left:3px solid #88b8ae; border-radius:5px; background:#f4f8fa; margin:12px 0; padding:10px }
+#forms .field .field { background:#fff; border:1px solid #d5e0e7; border-left:3px solid #b2c7d7 }
+#forms .field .row { margin-bottom:6px }
+#forms .row select { max-width:142px }
+#forms .row input { font-weight:600; color:#14594d }
+#forms .row button[aria-label], #deleteItem { color:#983436 }
+#forms #records button { width:100%; text-align:left; overflow-wrap:anywhere; background:transparent; border:none; margin-bottom:4px }
+#forms #records button[aria-current=true], #forms button:hover { color:#14496a; background:#d6e8f4 }
+#forms button:disabled { opacity:.5; cursor:default }
+#newItem { margin:14px 0; width:100% }
+#fields { margin-bottom:20px }
+#formStatus { font-size:13px }
+#forms :focus-visible { outline:2px solid #238677; outline-offset:2px }
+@media(max-width:680px){
+  #forms .layout { grid-template-columns:100%; grid-template-rows:28% 72% }
+  #forms aside, #record { padding:10px }
+  #forms .field { padding:5px }
+  #forms .row { flex-wrap:wrap }
+  #forms .row select { flex:1 }
+}

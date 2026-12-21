@@ -13,7 +13,29 @@
 </style>
 <link rel="stylesheet" href="/designer.css">
 <script type="importmap">{"imports":{"yaml":"/yaml/index.js"}}</script>
-<header><strong>API Workspace</strong><button id="design" disabled>Struttura API</button><button id="save" disabled>Salva openapi.yaml</button><output role="status">Caricamento…</output></header>
+<link rel="stylesheet" href="/forms.css">
+<header><strong>API Workspace</strong><button id="visual" disabled>Moduli API</button><button id="design" disabled>Struttura API</button><button id="save" disabled>Salva openapi.yaml</button><output role="status">Caricamento…</output></header>
+<dialog id="forms" aria-label="Moduli API">
+  <div class="bar"><strong>Moduli API</strong><button id="closeForms">Annulla</button></div>
+  <div class="layout">
+    <aside>
+      <label>Categoria<select id="category" aria-label="Categoria"></select></label>
+      <button id="newItem">+ Nuova voce</button>
+      <nav id="records"></nav>
+    </aside>
+    <form id="record">
+      <h2 id="formTitle"></h2>
+      <div class="identity">
+        <label id="methodLabel">Metodo<select id="verb" aria-label="Metodo"></select></label>
+        <label><span id="nameLabel"></span><input id="identifier" required></label>
+      </div>
+      <div id="fields"></div>
+      <div class="row"><button class="primary">Conferma voce</button>
+      <button type="button" id="deleteItem">Elimina voce</button></div>
+    </form>
+  </div>
+  <div class="bar"><span id="formStatus" role="alert"></span><button class="primary" id="applyForms">Applica all’editor</button></div>
+</dialog>
 <dialog id="designer" aria-label="Struttura API">
   <div class="top"><strong>Struttura API</strong><button id="cancel">Annulla</button></div>
   <div class="columns">
@@ -37,6 +59,7 @@
 <script src="/swagger-editor-bundle.js"></script>
 <script src="/swagger-editor-standalone-preset.js"></script>
 <script type="module">
+  import { initForms } from '/forms.js'
   import { initDesigner } from '/designer.js'
   const save = document.querySelector('#save')
   const message = document.querySelector('output')
@@ -85,6 +108,7 @@
   })
   editor.specActions.updateSpec(source)
   const designer = initDesigner(editor, message)
+  const forms = initForms(editor, message)
   message.textContent = ''
   save.disabled = false
   save.onclick = async () => {
@@ -118,7 +142,7 @@
 
   async function refresh() {
     try {
-      if (save.disabled || designer.open || document.hidden) return
+      if (save.disabled || designer.open || forms.open || document.hidden) return
       const previous = revision
       const result = await fetch('/openapi.yaml', { headers: { 'If-None-Match': previous } })
       if (result.status === 304) return
@@ -126,7 +150,7 @@
       const next = result.headers.get('etag')
       if (next === previous) return
       const text = await result.text()
-      if (save.disabled || designer.open || previous !== revision) return
+      if (save.disabled || designer.open || forms.open || previous !== revision) return
       if (editor.specSelectors.specStr() !== source) {
         message.textContent = 'File modificato altrove. Copia le modifiche e ricarica.'
         return
