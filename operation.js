@@ -37,9 +37,9 @@ function optional(obj, key, value) {
   else delete obj[key];
 }
 
-export function operationForm(parent, operation, api, advanced, dirty) {
-  const { parameters, requestBody, responses, security, callbacks, ...other } = operation;
-  const readOther = advanced(parent, other);
+export function operationForm(parent, operation, api, advanced, dirty, previous) {
+  const { parameters, requestBody, responses, security, callbacks, summary, operationId,
+    description, deprecated, tags, servers, externalDocs, ...other } = operation;
   const root = node(parent, 'div');
   root.className = 'operation-fields global-fields';
 
@@ -47,6 +47,59 @@ export function operationForm(parent, operation, api, advanced, dirty) {
     const details = node(panel, 'details');
     node(details, 'summary', 'Altri campi');
     return advanced(details, data);
+  }
+
+  const meta = section(root, 'Metadati endpoint');
+  const id = input(meta, 'ID operazione', operationId);
+  const title = input(meta, 'Riepilogo endpoint', summary);
+  const desc = input(meta, 'Descrizione endpoint', description);
+  const obsolete = input(meta, 'Deprecato', String(deprecated ?? ''), {
+    '': 'Non specificato', true: 'Sì', false: 'No'
+  });
+  const readOther = extra(meta, other);
+
+  const tagPanel = section(root, 'Tag endpoint');
+  node(tagPanel, 'p', 'Scegli un tag globale o inserisci un nome per questa operazione.');
+  const readTags = globalForm(tagPanel, 'tags', { tags }, advanced, dirty, api.tags ?? []);
+
+  function optionalSection(key, label, active, choices) {
+    const panel = section(root, label);
+    const mode = input(panel, label, active ? 'local' : 'off', choices);
+    const box = node(panel, 'fieldset');
+    const read = globalForm(box, key, operation, advanced, dirty);
+    mode.onchange = () => { box.hidden = box.disabled = mode.value === 'off'; };
+    mode.onchange();
+    return () => mode.value === 'local' ? read() : undefined;
+  }
+  const readServers = optionalSection('servers', 'Server endpoint', servers !== undefined, {
+    off: 'Eredita dal percorso o dall’API', local: 'Server specifici'
+  });
+  const readDocs = optionalSection('externalDocs', 'Documentazione endpoint', externalDocs !== undefined, {
+    off: 'Assente', local: 'Documentazione esterna'
+  });
+
+  function metadata(result) {
+    const identifier = id.value.trim();
+    if (identifier) {
+      for (const [route, item] of Object.entries(api.paths ?? {})) {
+        for (const method of methods) {
+          if (previous?.[1] === route && previous[2] === method) continue;
+          if (item?.[method]?.operationId === identifier) throw Error('ID operazione già usato da ' + method.toUpperCase() + ' ' + route);
+        }
+      }
+    }
+    optional(result, 'operationId', identifier);
+    optional(result, 'summary', title.value);
+    optional(result, 'description', desc.value);
+    if (obsolete.value) result.deprecated = obsolete.value === 'true';
+    const names = readTags();
+    if (names.length) result.tags = names;
+    const hosts = readServers();
+    if (hosts && !hosts.length && servers?.length !== 0) {
+      throw Error('Aggiungi un server o seleziona la modalità di ereditarietà.');
+    }
+    optional(result, 'servers', hosts);
+    optional(result, 'externalDocs', readDocs());
   }
 
   // Keep both drafts while switching between a local definition and a reference.
@@ -363,9 +416,11 @@ export function operationForm(parent, operation, api, advanced, dirty) {
 
   return () => {
     const result = readOther();
-    for (const key of ['parameters', 'requestBody', 'responses', 'security', 'callbacks']) {
+    for (const key of ['parameters', 'requestBody', 'responses', 'security', 'callbacks',
+      'summary', 'operationId', 'description', 'deprecated', 'tags', 'servers', 'externalDocs']) {
       if (Object.hasOwn(result, key)) throw Error('Usa il modulo dedicato per ' + key);
     }
+    metadata(result);
     optional(result, 'callbacks', readCallbacks());
     const values = params();
     const seen = new Set();

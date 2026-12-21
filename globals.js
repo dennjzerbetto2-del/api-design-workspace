@@ -69,7 +69,7 @@ function requirement(parent, data, schemes, fresh, dirty) {
   ]), anonymous.checked);
 }
 
-export function globalForm(container, section, api, advanced, dirty) {
+export function globalForm(container, section, api, advanced, dirty, tagChoices) {
   const source = api[section];
   const info = section === 'info';
   const security = section === 'security';
@@ -108,6 +108,12 @@ export function globalForm(container, section, api, advanced, dirty) {
   }
 
   if (security) container.append(node('p', 'Ogni alternativa è sufficiente. Una lista vuota non richiede autenticazione.'));
+  if (tagChoices) {
+    const suggestions = node('datalist');
+    suggestions.id = 'operationTags';
+    for (const tag of tagChoices) suggestions.append(new Option(tag.name));
+    container.append(suggestions);
+  }
   const list = node('div');
   container.append(list);
   const readers = new Map();
@@ -125,6 +131,13 @@ export function globalForm(container, section, api, advanced, dirty) {
       if (card.nextElementSibling) { list.insertBefore(card.nextElementSibling, card); dirty(); }
     }).setAttribute('aria-label', 'Sposta giù');
     control(actions, 'Rimuovi ' + title, () => { card.remove(); readers.delete(card); dirty(); });
+    if (tagChoices) {
+      const input = field(card, 'Tag endpoint', fresh ? '' : data);
+      input.setAttribute('list', 'operationTags');
+      input.required = true;
+      readers.set(card, () => input.value.trim());
+      return;
+    }
     const read = security
       ? requirement(card, data, api.components?.securitySchemes ?? {}, fresh, dirty)
       : details(card, data, [
@@ -137,7 +150,8 @@ export function globalForm(container, section, api, advanced, dirty) {
   control(container, '+ Aggiungi ' + title, () => { append({}, true); dirty(); });
   return () => {
     const values = Array.from(list.children, card => readers.get(card)());
-    if (section === 'tags' && new Set(values.map(v => v.name)).size !== values.length) {
+    if (tagChoices && values.includes('')) throw Error('Indica il nome del tag.');
+    if (section === 'tags' && new Set(tagChoices ? values : values.map(v => v.name)).size !== values.length) {
       throw Error('I nomi dei tag devono essere univoci.');
     }
     return values;

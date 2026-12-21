@@ -552,3 +552,28 @@ Per una risposta o un corpo collegato tramite riferimento modifica il
 componente nella relativa categoria. **Rimuovi** elimina la voce locale
 o il suo riferimento, lasciando intatto il componente condiviso.
 Conferma la voce, applica all'editor e salva il file per renderlo leggibile da MCP.
+
+## Metadati, tag, server e documentazione per operazione
+
+In **Moduli API → Endpoint** seleziona metodo e percorso. I quattro
+pannelli operano solo sulla voce selezionata.
+
+- **Metadati endpoint** gestisce operationId, riepilogo, descrizione
+  multilinea e stato di deprecazione. Non specificato omette deprecated,
+  mentre No salva false. Gli ID delle altre operazioni in paths non sono
+  riutilizzabili. Se rinomini un ID, aggiorna i link che lo usano.
+- **Tag endpoint** suggerisce i nomi globali e accetta tag locali.
+  Usa le frecce per riordinarli e Rimuovi tag per eliminarli. Il registro
+  globale dei tag resta invariato.
+- **Server endpoint** permette di ereditare i server del percorso o
+  dell'API oppure di definire un elenco locale ordinato. Inserisci URL
+  e descrizione e usa Altri campi per eventuali variabili. Seleziona
+  l'ereditarietà per rimuovere la configurazione locale.
+- **Documentazione endpoint** permette di specificare URL, descrizione
+  e campi aggiuntivi. Seleziona Assente per rimuovere externalDocs
+  dall'operazione senza modificare la documentazione globale.
+
+Premi **Conferma voce**, **Applica all’editor** e **Salva openapi.yaml**.
+MCP può leggere il risultato con get_entry usando, ad esempio,
+`"path":["paths","/projects","get"]`. Dopo una modifica esterna attendi
+l'aggiornamento dell'editor e riapri i moduli.
