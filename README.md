@@ -444,3 +444,28 @@ nuove voci usa un frammento YAML. Conferma ogni voce, scegli **Applica
 all’editor** e controlla l'anteprima prima di **Salva openapi.yaml**.
 Annulla chiude la finestra scartando le modifiche della finestra.
 La sincronizzazione automatica si sospende durante la modifica strutturata.
+
+## Moduli grafici per endpoint e componenti
+
+Apri **Moduli API**. Scegli Endpoint o una delle nove categorie di
+componenti OpenAPI 3.0. Seleziona una voce esistente oppure **+ Nuova voce**.
+Per un endpoint scegli metodo e percorso. Per i componenti inserisci il nome.
+
+Ogni riga contiene il nome del campo, il tipo di valore e il controllo
+per modificarlo. Usa **+ Campo** per aggiungere una proprietà, **+ Elemento**
+per le liste e **×** per rimuovere un campo. Scegli **Riferimento** per
+selezionare un componente della bozza. Cambiare il tipo azzera il valore
+della riga. I nomi dei campi seguono OpenAPI, ad esempio summary e responses.
+
+1. Premi **Conferma voce** per ogni aggiunta o modifica. **Elimina voce**
+   rimuove la voce dalla bozza dopo conferma.
+2. Aggiorna anche i riferimenti se rinomini o elimini un componente.
+3. **Applica all’editor** valida il gruppo di modifiche senza scrivere su disco.
+4. Controlla l'anteprima e premi **Salva openapi.yaml** per pubblicare
+   le modifiche sul file locale letto da MCP.
+
+**Annulla** scarta la bozza del modulo. Durante la modifica il refresh è
+sospeso. Se MCP salva nel frattempo, il controllo di versione protegge il
+file. I moduli ricostruiscono la voce confermata e possono cambiarne la
+formattazione o rimuoverne i commenti. Usa Swagger Editor per modifiche
+che richiedono la conservazione di commenti e ancore YAML.
