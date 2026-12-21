@@ -35,3 +35,10 @@
   #forms .row { flex-wrap:wrap }
   #forms .row select { flex:1 }
 }
+#forms [hidden] { display:none }
+#forms .global-fields label { display:block; margin:12px 0 }
+#forms .global-fields input[type=checkbox] { width:auto; margin:0 10px 0 0; float:left; accent-color:#126355 }
+#forms .global-fields textarea { margin-top:6px; min-height:72px }
+#forms .global-fields summary { cursor:pointer; padding:10px 0; color:#146553; font-weight:600 }
+#forms .global-fields fieldset { border:1px solid #ccdce2; border-radius:8px; margin-top:14px }
+#forms .global-fields .row button:last-child { margin-left:auto }

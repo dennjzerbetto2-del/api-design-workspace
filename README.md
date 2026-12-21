@@ -469,3 +469,31 @@ sospeso. Se MCP salva nel frattempo, il controllo di versione protegge il
 file. I moduli ricostruiscono la voce confermata e possono cambiarne la
 formattazione o rimuoverne i commenti. Usa Swagger Editor per modifiche
 che richiedono la conservazione di commenti e ancore YAML.
+
+## Sezioni globali in Moduli API
+
+Scegli una categoria dal menu. Conferma ogni sezione prima di cambiare
+categoria. Le modifiche restano in bozza fino a **Applica all’editor** e
+**Salva openapi.yaml**. MCP rilegge il file salvato alla chiamata successiva.
+
+| Categoria | Controlli |
+| --- | --- |
+| Informazioni API | Titolo e versione obbligatori, descrizione e termini di servizio |
+| Server | Aggiunta, modifica, ordine e rimozione di URL e descrizioni |
+| Tag | Aggiunta, modifica, ordine e rimozione di tag con nomi univoci |
+| Sicurezza globale | Alternative, schemi da richiedere insieme e scope OAuth o OpenID Connect |
+| Documentazione esterna | URL obbligatorio e descrizione |
+
+In **Altri campi** usa i controlli tipizzati per proprietà aggiuntive, ad
+esempio contact e license in info, variables nei server ed externalDocs nei
+tag. Modificare la definizione globale di un tag non rinomina i tag delle
+operazioni. **Elimina voce** elimina l'intera sezione facoltativa dalla
+bozza. I pulsanti Rimuovi agiscono su un solo elemento.
+
+Per configurare security, definisci prima gli schemi nella categoria
+**Sicurezza**. In **Sicurezza globale** aggiungi un'alternativa e seleziona
+uno o più schemi. Tutti gli schemi della stessa alternativa sono richiesti
+insieme. Basta soddisfare una delle alternative. Inserisci uno scope per
+riga per OAuth o OpenID Connect. **Accesso anonimo** crea un'alternativa
+vuota. Una lista senza alternative non richiede autenticazione globale.
+I singoli endpoint possono avere requisiti propri.

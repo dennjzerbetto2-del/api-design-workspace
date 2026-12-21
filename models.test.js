@@ -1,3 +1,4 @@
+import { stageGlobal, securityRule } from './globals.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseDocument } from 'yaml';
@@ -27,4 +28,20 @@ test('visual templates support each component, moves and sibling methods', async
   }
   await validateContract(doc.toString());
   assert.deepEqual(doc.toJS().paths, original.toJS().paths);
+});
+
+test('global drafts preserve operations, security alternatives and optional sections', async () => {
+  const original = parseDocument(await readFile('openapi.yaml', 'utf8'));
+  let doc = stageGlobal(original, 'tags', [{ name: 'Projects' }]);
+  assert.throws(() => stageGlobal(doc, 'info', undefined), /obbligatorie/);
+  assert.throws(() => securityRule([], false), /Seleziona/);
+  assert.deepEqual(securityRule([['OAuth', ['read']], ['Key', []]], false), { OAuth: ['read'], Key: [] });
+  doc = stageGlobal(doc, 'security', [securityRule([], true)]);
+  assert.deepEqual(doc.toJS().security, [{}]);
+  doc = stageGlobal(doc, 'security', []);
+  assert.deepEqual(doc.toJS().security, []);
+  doc = stageGlobal(doc, 'security', undefined);
+  doc = stageGlobal(doc, 'tags', undefined);
+  assert.deepEqual(original.toJS(), doc.toJS());
+  await validateContract(doc.toString());
 });

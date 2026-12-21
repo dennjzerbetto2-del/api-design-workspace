@@ -553,3 +553,84 @@ test('visual forms exchange endpoint and component changes with live MCP', { tim
   assert.doesNotMatch(await call('read_openapi'), /Created|Updated operation/);
   assert.match(await call('list_operations'), /listProjects/);
 });
+
+test('global forms synchronize all five sections with live MCP', { timeout: 90000 }, async t => {
+  const { base, client } = await workspace(t);
+  const edit = await revisionClient(client);
+  await edit('add_security_scheme', {
+    name: 'CatalogKey', securityScheme: { type: 'apiKey', in: 'header', name: 'X-Key' }
+  });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  await page.goto(base);
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const field = name => page.getByLabel(name, { exact: true });
+  const category = name => page.locator('#category').selectOption(name);
+  const confirm = () => click('Conferma voce');
+  const save = async () => {
+    await click('Applica all’editor');
+    await page.locator('#forms').waitFor({ state: 'hidden' });
+    await click('Salva openapi.yaml');
+    await page.getByText('Salvato su disco').waitFor();
+  };
+  const read = async path => {
+    const result = await client.callTool({ name: 'get_entry', arguments: { path } });
+    assert.ok(!result.isError, result.content[0].text);
+    return result.structuredContent.value;
+  };
+  await page.getByRole('heading', { name: /Workspace Catalog/ }).waitFor();
+  await click('Moduli API');
+  await category('info');
+  await field('Titolo API').fill('Catalogo globale');
+  await field('Versione API').fill('2.0.0');
+  await confirm();
+  await category('servers');
+  await click('+ Aggiungi server');
+  await field('URL server').fill('/v1');
+  await click('+ Aggiungi server');
+  await field('URL server').last().fill('/v2');
+  await page.getByRole('button', { name: 'Sposta su' }).last().click();
+  await confirm();
+  await category('tags');
+  await click('+ Aggiungi tag');
+  await field('Nome tag').fill('Projects');
+  await confirm();
+  await category('security');
+  await click('+ Aggiungi alternativa');
+  await field('CatalogKey').check();
+  await confirm();
+  await category('externalDocs');
+  await field('URL documentazione').fill('https://example.org/docs');
+  await confirm();
+  await save();
+  const root = await read([]);
+  assert.equal(root.info.title, 'Catalogo globale');
+  assert.equal(root.info.version, '2.0.0');
+  assert.deepEqual(root.servers, [{ url: '/v2' }, { url: '/v1' }]);
+  assert.deepEqual(root.tags, [{ name: 'Projects' }]);
+  assert.deepEqual(root.security, [{ CatalogKey: [] }]);
+  assert.equal(root.externalDocs.url, 'https://example.org/docs');
+  const remote = await revisionClient(client);
+  await remote('edit_entries', { edits: [
+    { action: 'replace', path: ['info', 'title'], value: 'Catalogo MCP' },
+    { action: 'replace', path: ['tags', 0, 'name'], value: 'Remote' }
+  ] });
+  await page.getByRole('heading', { name: /Catalogo MCP/ }).waitFor();
+  await click('Moduli API');
+  await category('info');
+  assert.equal(await field('Titolo API').inputValue(), 'Catalogo MCP');
+  await category('tags');
+  assert.equal(await field('Nome tag').inputValue(), 'Remote');
+  await click('Rimuovi tag');
+  await confirm();
+  await category('externalDocs');
+  page.once('dialog', dialog => dialog.accept());
+  await click('Elimina voce');
+  await save();
+  const updated = await read([]);
+  assert.deepEqual(updated.tags, []);
+  assert.ok(!Object.hasOwn(updated, 'externalDocs'));
+  assert.deepEqual(updated.security, root.security);
+});
