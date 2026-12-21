@@ -577,3 +577,28 @@ Premi **Conferma voce**, **Applica all’editor** e **Salva openapi.yaml**.
 MCP può leggere il risultato con get_entry usando, ad esempio,
 `"path":["paths","/projects","get"]`. Dopo una modifica esterna attendi
 l'aggiornamento dell'editor e riapri i moduli.
+
+## Impostazioni condivise a livello di percorso
+
+Apri **Moduli API → Percorsi condivisi**. Scegli un percorso definito
+direttamente in paths oppure usa **+ Nuova voce** per crearne uno.
+I percorsi definiti tramite un riferimento $ref sono esclusi dalla lista.
+
+- **Metadati percorso** mostra i metodi presenti e permette di impostare
+  riepilogo e descrizione. Svuota un campo per rimuoverlo.
+- **Server percorso** permette di ereditare i server globali oppure
+  aggiungere, modificare, riordinare e rimuovere server condivisi.
+  Per rimuovere l'intero elenco seleziona **Eredita dall’API**.
+- **Parametri condivisi** accetta definizioni locali e riferimenti ai
+  parametri riutilizzabili. I parametri di percorso sono obbligatori.
+  Il nome deve corrispondere al segnaposto tra parentesi graffe.
+
+I metodi mantengono gli eventuali server specifici e possono ridefinire
+un parametro con lo stesso nome e la stessa posizione. **Rimuovi impostazioni
+condivise** elimina solo summary, description, servers e parameters dal
+percorso. Verifica che i segnaposto abbiano ancora i parametri necessari.
+
+Premi **Conferma voce** per inserire le modifiche nella bozza, poi
+**Applica all’editor** e **Salva openapi.yaml**. MCP legge il percorso
+con get_entry e `"path":["paths","/projects"]`. Dopo una modifica esterna
+tramite edit_entries, attendi l'aggiornamento dell'editor e riapri i moduli.

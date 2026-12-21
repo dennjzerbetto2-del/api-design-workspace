@@ -866,3 +866,77 @@ test('endpoint metadata, tags, servers and docs round-trip without changing glob
   await save();
   assert.deepEqual(await read(), original);
 });
+
+test('shared path forms synchronize with MCP while preserving method overrides', { timeout: 90000 }, async t => {
+  const { base, client } = await workspace(t);
+  const edit = await revisionClient(client);
+  await edit('add_parameter', { name: 'Limit', parameter: { name: 'limit', in: 'query', schema: { type: 'integer' } } });
+  await edit('add_endpoint', { path: '/projects', method: 'POST', operation: {
+    servers: [{ url: '/private' }], parameters: [{ name: 'trace', in: 'header', schema: { type: 'integer' } }],
+    responses: { '201': { description: 'Created' } }
+  } });
+  await edit('edit_entries', { edits: [{ action: 'add', path: ['servers'], value: [{ url: '/global' }] }] });
+  const read = async () => {
+    const result = await client.callTool({ name: 'get_entry', arguments: { path: [] } });
+    return result.structuredContent.value;
+  };
+  const initial = await read();
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  await page.goto(base);
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const field = name => page.getByLabel(name, { exact: true });
+  const open = async () => {
+    await click('Moduli API');
+    await field('Categoria').selectOption('sharedPaths');
+    await click('/projects');
+  };
+  const save = async () => {
+    await click('Applica all’editor');
+    await page.locator('#forms').waitFor({ state: 'hidden' });
+    await click('Salva openapi.yaml');
+    await page.getByText('Salvato su disco').waitFor();
+  };
+  await page.getByRole('heading', { name: /Workspace Catalog/ }).waitFor();
+  await open();
+  await field('Riepilogo percorso').fill('Projects');
+  await field('Descrizione percorso').fill('Shared\nsettings');
+  await field('Server percorso').selectOption('local');
+  await click('+ Aggiungi server');
+  await field('URL server').fill('/v1');
+  await click('+ Aggiungi server');
+  await field('URL server').last().fill('/v2');
+  await page.getByRole('button', { name: 'Sposta su' }).last().click();
+  await click('+ Aggiungi parametro');
+  await field('Nome parametro').fill('trace');
+  await field('Posizione').selectOption('header');
+  await click('+ Aggiungi parametro');
+  await field('Tipo di parametro').last().selectOption('ref');
+  await field('Valore parametro').last().selectOption('#/components/parameters/Limit');
+  await click('Conferma voce');
+  await save();
+  const saved = await read();
+  assert.deepEqual(saved.paths['/projects'], {
+    ...initial.paths['/projects'], summary: 'Projects', description: 'Shared\nsettings',
+    servers: [{ url: '/v2' }, { url: '/v1' }],
+    parameters: [{ name: 'trace', in: 'header', schema: { type: 'string' } }, { $ref: '#/components/parameters/Limit' }]
+  });
+  const remote = await revisionClient(client);
+  const prefix = ['paths', '/projects'];
+  await remote('edit_entries', { edits: [
+    { action: 'replace', path: [...prefix, 'summary'], value: 'Remote' },
+    { action: 'replace', path: [...prefix, 'servers', 0, 'url'], value: '/remote' },
+    { action: 'replace', path: [...prefix, 'parameters', 0, 'name'], value: 'X-Remote' }
+  ] });
+  await page.getByText('Aggiornato da disco').waitFor();
+  await open();
+  assert.equal(await field('Riepilogo percorso').inputValue(), 'Remote');
+  assert.equal(await field('URL server').first().inputValue(), '/remote');
+  assert.equal(await field('Nome parametro').first().inputValue(), 'X-Remote');
+  page.once('dialog', dialog => dialog.accept());
+  await click('Rimuovi impostazioni condivise');
+  await save();
+  assert.deepEqual(await read(), initial);
+});

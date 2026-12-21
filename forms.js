@@ -1,7 +1,7 @@
 import { operationForm } from './operation.js';
 import { globalSections, globalForm, stageGlobal } from './globals.js';
 import { parseDocument } from 'yaml';
-import { methods, categories, records, stage, template } from './models.js';
+import { methods, categories, records, stage, stagePath, template } from './models.js';
 
 const byId = id => document.getElementById(id);
 function element(tag, text, cls) {
@@ -121,7 +121,7 @@ export function initForms(editor, message) {
   const refs = element('datalist');
   refs.id = 'availableRefs';
   dialog.append(refs);
-  options(category, { ...categories, ...globalSections });
+  options(category, { ...categories, sharedPaths: 'Percorsi condivisi', ...globalSections });
   options(verb, Object.fromEntries(methods.map(m => [m, m.toUpperCase()])));
   function dirty() {
     pending = true;
@@ -143,24 +143,31 @@ export function initForms(editor, message) {
     byId('newItem').hidden = global;
     record.querySelector('.identity').hidden = global;
     identifier.disabled = global;
-    for (const item of global ? [] : records(doc, section)) {
+    const shared = section === 'sharedPaths';
+    const api = doc.toJS();
+    const entries = shared ? Object.entries(api.paths ?? {})
+      .filter(([route, item]) => route.startsWith('/') && !item?.$ref)
+      .map(([route]) => ({ label: route, path: ['paths', route] }))
+      : global ? [] : records(doc, section);
+    for (const item of entries) {
       const row = button(item.label, () => { if (leave()) show(item.path); });
       row.setAttribute('aria-current', JSON.stringify(path) === JSON.stringify(item.path));
       nav.append(row);
     }
-    const api = doc.toJS();
     refs.replaceChildren();
     for (const [kind, entries] of Object.entries(api.components ?? {})) {
       for (const key of Object.keys(entries)) refs.append(new Option('#/components/' + kind + '/' + key));
     }
     const endpoint = section === 'paths';
-    byId('formTitle').textContent = (path ? 'Modifica · ' : 'Nuovo · ') + categories[section];
+    identifier.readOnly = shared && !!path;
+    byId('formTitle').textContent = (path ? 'Modifica · ' : 'Nuovo · ') + (shared ? 'Percorso' : categories[section]);
     byId('methodLabel').hidden = !endpoint;
-    byId('nameLabel').textContent = endpoint ? 'Percorso' : 'Nome componente';
-    identifier.value = path ? path[endpoint ? 1 : 2] : '';
-    identifier.placeholder = endpoint ? '/projects' : 'Project';
+    byId('nameLabel').textContent = endpoint || shared ? 'Percorso' : 'Nome componente';
+    identifier.value = path ? path[endpoint || shared ? 1 : 2] : '';
+    identifier.placeholder = endpoint || shared ? '/projects' : 'Project';
     verb.value = path && endpoint ? path[2] : 'get';
     byId('deleteItem').hidden = !path;
+    byId('deleteItem').textContent = shared ? 'Rimuovi impostazioni condivise' : 'Elimina voce';
     const content = byId('fields');
     content.replaceChildren();
     content.classList.remove('global-fields');
@@ -172,9 +179,9 @@ export function initForms(editor, message) {
       return;
     }
     const first = Object.values(api.paths ?? {}).flatMap(item => methods.map(m => item?.[m]?.operationId)).find(Boolean);
-    const value = path ? path.reduce((obj, key) => obj[key], api) : template(section, first);
-    read = endpoint
-      ? operationForm(content, value, api, (panel, data, fixed) => group(panel, data, refs, dirty, fixed), dirty, path)
+    const value = path ? path.reduce((obj, key) => obj[key], api) : shared ? {} : template(section, first);
+    read = endpoint || shared
+      ? operationForm(content, value, api, (panel, data, fixed) => group(panel, data, refs, dirty, fixed), dirty, path, shared)
       : group(content, value, refs, dirty);
     record.scrollTop = 0;
   }
@@ -203,6 +210,12 @@ export function initForms(editor, message) {
         return;
       }
       const key = identifier.value.trim();
+      if (section === 'sharedPaths') {
+        doc = stagePath(doc, key, read(), !path);
+        changed = true;
+        show(['paths', key]);
+        return;
+      }
       const endpoint = section === 'paths';
       if (endpoint ? !/^\/[^?#\s]*$/.test(key) : !/^[\w.-]+$/.test(key)) {
         throw Error(endpoint ? 'Usa un percorso che inizi con / e senza query.' : 'Usa lettere, numeri, punti, trattini o underscore.');
@@ -214,6 +227,13 @@ export function initForms(editor, message) {
     } catch (error) { status.textContent = error.message; }
   };
   byId('deleteItem').onclick = () => {
+    if (section === 'sharedPaths') {
+      if (!confirm('Rimuovere le impostazioni condivise di ' + path[1] + ' mantenendo tutti i metodi?')) return;
+      doc = stagePath(doc, path[1], {});
+      changed = true;
+      show(path);
+      return;
+    }
     const label = path ? path.join(' / ') : globalSections[section];
     if (!confirm('Eliminare ' + label + '?')) return;
     doc = path ? stage(doc, path, null) : stageGlobal(doc, section, undefined);

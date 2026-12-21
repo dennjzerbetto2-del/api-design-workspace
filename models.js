@@ -48,3 +48,19 @@ export function stage(doc, previous, next, value) {
   if (next) copy.setIn(next, copy.createNode(value));
   return copy;
 }
+
+// Change only the shared Path Item fields, preserving method nodes and extensions.
+export function stagePath(doc, route, fields, create = false) {
+  if (!/^\/[^?#\s]*$/.test(route)) throw Error('Usa un percorso che inizi con / e senza query.');
+  const copy = doc.clone();
+  const key = ['paths', route];
+  if (create && copy.hasIn(key)) throw Error('Percorso già presente. Selezionalo nella lista.');
+  if (create) copy.setIn(key, copy.createNode({}));
+  const item = copy.getIn(key);
+  if (!item || item.has('$ref')) throw Error('Seleziona un percorso definito direttamente.');
+  for (const name of ['summary', 'description', 'parameters', 'servers']) {
+    if (fields[name] === undefined) item.delete(name);
+    else item.set(name, copy.createNode(fields[name]));
+  }
+  return copy;
+}

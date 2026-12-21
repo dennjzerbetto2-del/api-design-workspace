@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseDocument } from 'yaml';
 import { readFile } from 'node:fs/promises';
-import { categories, records, stage, template } from './models.js';
+import { categories, records, stage, stagePath, template } from './models.js';
 import { validateContract } from './contract.js';
 
 test('visual templates support each component, moves and sibling methods', async () => {
@@ -44,4 +44,16 @@ test('global drafts preserve operations, security alternatives and optional sect
   doc = stageGlobal(doc, 'tags', undefined);
   assert.deepEqual(original.toJS(), doc.toJS());
   await validateContract(doc.toString());
+});
+
+test('shared path edits preserve operations, extensions and comments', () => {
+  const initial = parseDocument('paths:\n  /items:\n    x-owner: team\n    get: # preserve\n      summary: Read\n');
+  const draft = stagePath(initial, '/items', { summary: 'Items', servers: [{ url: '/v2' }] });
+  assert.equal(draft.toJS().paths['/items'].summary, 'Items');
+  assert.equal(stagePath(draft, '/items', {}).toString(), initial.toString());
+  assert.throws(() => stagePath(draft, '/items', {}, true), /già presente/);
+  assert.throws(() => stagePath(draft, 'bad', {}, true), /percorso/);
+  const added = stagePath(draft, '/new', { description: 'New' }, true);
+  assert.deepEqual(added.toJS().paths['/new'], { description: 'New' });
+  assert.ok(!initial.hasIn(['paths', '/new']));
 });
