@@ -940,3 +940,56 @@ test('shared path forms synchronize with MCP while preserving method overrides',
   await save();
   assert.deepEqual(await read(), initial);
 });
+
+test('path references synchronize with MCP and can be detached', { timeout: 90000 }, async t => {
+  const { base, client, call } = await workspace(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  await page.goto(base);
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const field = name => page.getByLabel(name, { exact: true });
+  const open = async () => {
+    await click('Moduli API');
+    await field('Categoria').selectOption('sharedPaths');
+  };
+  const save = async () => {
+    await click('Applica all’editor');
+    await page.locator('#forms').waitFor({ state: 'hidden' });
+    await click('Salva openapi.yaml');
+    await page.getByText('Salvato su disco').waitFor();
+  };
+  const paths = async () => (await client.callTool({ name: 'get_entry', arguments: { path: ['paths'] } })).structuredContent.value;
+  await page.getByRole('heading', { name: /Workspace Catalog/ }).waitFor();
+  await open();
+  await field('Percorso').fill('/alias');
+  await field('Riferimento percorso').fill('#/paths/~1projects');
+  await click('Conferma voce');
+  await field('Riepilogo percorso').fill('Shared title');
+  await click('Conferma voce');
+  await save();
+  assert.equal((await paths())['/projects'].summary, 'Shared title');
+  assert.deepEqual((await paths())['/alias'], { $ref: '#/paths/~1projects' });
+  assert.ok(JSON.parse(await call('list_operations')).some(op => op.path === '/alias' && op.method === 'GET'));
+  const edit = await revisionClient(client);
+  await edit('update_endpoint', { path: '/alias', method: 'GET', changes: { summary: 'Remote edit' } });
+  await page.getByText('Aggiornato da disco').waitFor();
+  await click('Moduli API');
+  await click('GET /alias');
+  assert.equal(await field('Riepilogo endpoint').inputValue(), 'Remote edit');
+  await field('Riepilogo endpoint').fill('Via alias');
+  await click('Conferma voce');
+  await save();
+  assert.equal((await paths())['/projects'].get.summary, 'Via alias');
+  await open();
+  await click('/alias');
+  await click('Crea copia indipendente');
+  await field('Riepilogo percorso').fill('Local title');
+  await click('Conferma voce');
+  await save();
+  const result = await paths();
+  assert.equal(result['/alias'].summary, 'Local title');
+  assert.equal(result['/projects'].summary, 'Shared title');
+  assert.equal(result['/alias'].get.operationId, 'listProjectsCopy1');
+});
