@@ -497,3 +497,32 @@ insieme. Basta soddisfare una delle alternative. Inserisci uno scope per
 riga per OAuth o OpenID Connect. **Accesso anonimo** crea un'alternativa
 vuota. Una lista senza alternative non richiede autenticazione globale.
 I singoli endpoint possono avere requisiti propri.
+
+## Moduli per la singola operazione
+
+In **Moduli API → Endpoint** scegli il metodo e il percorso. I quattro
+pannelli modificano solo l'operazione selezionata. I parametri comuni al
+percorso e gli altri metodi rimangono invariati.
+
+- **Parametri** permette di aggiungere o rimuovere parametri in query,
+  percorso, header e cookie. I parametri di percorso sono obbligatori.
+  Usa il nome indicato tra parentesi graffe nel percorso.
+- **Corpo richiesta** permette di scegliere Assente, Definizione locale
+  o Riferimento. In locale imposta descrizione, obbligatorietà e formati.
+- **Risposte** associa codici come 201, 4XX o default a una risposta
+  locale o riutilizzabile. Deve rimanere almeno una risposta.
+- **Sicurezza endpoint** permette di ereditare i requisiti globali
+  (security omesso), impostare accesso pubblico (lista vuota) o definire
+  alternative con schemi e scope. Ogni alternativa richiede tutti gli
+  schemi selezionati al suo interno.
+
+Il menu Riferimento elenca i componenti della categoria pertinente nella
+bozza. I formati di corpo e risposta supportano schemi locali e condivisi.
+Per una lista, scegli Array e usa Altri campi per personalizzare items
+(stringa per impostazione iniziale). Usa Altri campi anche per esempi,
+header e link. Le voci locali e i riferimenti restano separati fino alla
+conferma, che conserva la modalità selezionata.
+
+Premi **Conferma voce**, **Applica all’editor** e **Salva openapi.yaml**.
+MCP legge le modifiche dal file salvato. Dopo una modifica esterna, attendi
+l'aggiornamento dell'editor e riapri i moduli per vedere i nuovi valori.
