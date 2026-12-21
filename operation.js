@@ -37,7 +37,7 @@ function optional(obj, key, value) {
   else delete obj[key];
 }
 
-export function operationForm(parent, operation, api, advanced, dirty, previous) {
+export function operationForm(parent, operation, api, advanced, dirty, previous, shared = false) {
   const { parameters, requestBody, responses, security, callbacks, summary, operationId,
     description, deprecated, tags, servers, externalDocs, ...other } = operation;
   const root = node(parent, 'div');
@@ -47,6 +47,31 @@ export function operationForm(parent, operation, api, advanced, dirty, previous)
     const details = node(panel, 'details');
     node(details, 'summary', 'Altri campi');
     return advanced(details, data);
+  }
+
+  if (shared) {
+    const panel = section(root, 'Metadati percorso');
+    const active = methods.filter(method => operation[method]).map(method => method.toUpperCase());
+    node(panel, 'p', active.length ? 'Metodi del percorso · ' + active.join(', ') : 'Nessun metodo definito');
+    const title = input(panel, 'Riepilogo percorso', summary);
+    const desc = input(panel, 'Descrizione percorso', description);
+    const hosts = optionalSection('servers', 'Server percorso', servers !== undefined, {
+      off: 'Eredita dall’API', local: 'Server condivisi'
+    });
+    node(root, 'p', 'I singoli metodi possono ridefinire i server e i parametri con lo stesso nome e posizione.');
+    const write = parameterEditor();
+    return () => {
+      const result = {};
+      optional(result, 'summary', title.value);
+      optional(result, 'description', desc.value);
+      const values = hosts();
+      if (values && !values.length && servers?.length !== 0) {
+        throw Error('Aggiungi un server o seleziona Eredita dall’API.');
+      }
+      optional(result, 'servers', values);
+      write(result);
+      return result;
+    };
   }
 
   const meta = section(root, 'Metadati endpoint');
@@ -330,34 +355,50 @@ export function operationForm(parent, operation, api, advanced, dirty, previous)
     return Object.fromEntries(pairs);
   }
 
-  const params = collection(section(root, 'Parametri'), 'parametro', parameters ?? [], (row, data) =>
-    definition(row, 'parameters', 'parametro', data ?? {}, (panel, value = {}) => {
-      const { name, in: location, required, description, schema, example, examples: many, ...rest } = value;
-      const key = input(panel, 'Nome parametro', name);
-      const place = input(panel, 'Posizione', location ?? 'query', {
-        query: 'Query', path: 'Percorso', header: 'Header', cookie: 'Cookie'
-      });
-      const mandatory = input(panel, 'Parametro obbligatorio', String(required ?? false), { true: 'Sì', false: 'No' });
-      const sync = () => {
-        mandatory.disabled = place.value === 'path';
-        if (mandatory.disabled) mandatory.value = 'true';
-      };
-      place.onchange = sync;
-      sync();
-      const desc = input(panel, 'Descrizione parametro', description);
-      const readSchema = rest.content ? null : schemaForm(panel, schema);
-      const writeExamples = examples(panel, example, many);
-      const more = extra(panel, rest);
-      return () => {
-        const result = { ...more(), name: key.value.trim(), in: place.value };
-        writeExamples(result);
-        if (!result.name) throw Error('Indica il nome del parametro.');
-        if (mandatory.value === 'true' || required !== undefined) result.required = mandatory.value === 'true';
-        optional(result, 'description', desc.value);
-        if (readSchema) result.schema = readSchema();
-        return result;
-      };
-    }));
+  function parameterEditor() {
+    const params = collection(section(root, shared ? 'Parametri condivisi' : 'Parametri'), 'parametro', parameters ?? [], (row, data) =>
+      definition(row, 'parameters', 'parametro', data ?? {}, (panel, value = {}) => {
+        const { name, in: location, required, description, schema, example, examples: many, ...rest } = value;
+        const key = input(panel, 'Nome parametro', name);
+        const place = input(panel, 'Posizione', location ?? 'query', {
+          query: 'Query', path: 'Percorso', header: 'Header', cookie: 'Cookie'
+        });
+        const mandatory = input(panel, 'Parametro obbligatorio', String(required ?? false), { true: 'Sì', false: 'No' });
+        const sync = () => {
+          mandatory.disabled = place.value === 'path';
+          if (mandatory.disabled) mandatory.value = 'true';
+        };
+        place.onchange = sync;
+        sync();
+        const desc = input(panel, 'Descrizione parametro', description);
+        const readSchema = rest.content ? null : schemaForm(panel, schema);
+        const writeExamples = examples(panel, example, many);
+        const more = extra(panel, rest);
+        return () => {
+          const result = { ...more(), name: key.value.trim(), in: place.value };
+          writeExamples(result);
+          if (!result.name) throw Error('Indica il nome del parametro.');
+          if (mandatory.value === 'true' || required !== undefined) result.required = mandatory.value === 'true';
+          optional(result, 'description', desc.value);
+          if (readSchema) result.schema = readSchema();
+          return result;
+        };
+      }));
+
+    return result => {
+      const values = params();
+      const seen = new Set();
+      for (const param of values) {
+        const resolved = param.$ref ? api.components?.parameters?.[param.$ref.split('/').at(-1)] : param;
+        const id = resolved?.name ? JSON.stringify([resolved.in, resolved.name]) : param.$ref;
+        if (seen.has(id)) throw Error('Parametro duplicato.');
+        seen.add(id);
+      }
+      if (values.length) result.parameters = values;
+    };
+  }
+
+  const writeParameters = parameterEditor();
 
   const body = definition(section(root, 'Corpo richiesta'), 'requestBodies', 'corpo richiesta', requestBody,
     (panel, value = { content: { 'application/json': { schema: { type: 'object' } } } }) => {
@@ -422,15 +463,7 @@ export function operationForm(parent, operation, api, advanced, dirty, previous)
     }
     metadata(result);
     optional(result, 'callbacks', readCallbacks());
-    const values = params();
-    const seen = new Set();
-    for (const param of values) {
-      const resolved = param.$ref ? api.components?.parameters?.[param.$ref.split('/').at(-1)] : param;
-      const id = resolved?.name ? JSON.stringify([resolved.in, resolved.name]) : param.$ref;
-      if (seen.has(id)) throw Error('Parametro duplicato.');
-      seen.add(id);
-    }
-    if (values.length) result.parameters = values;
+    writeParameters(result);
     optional(result, 'requestBody', body());
     const pairs = replies();
     if (!pairs.length) throw Error('Aggiungi almeno una risposta.');
