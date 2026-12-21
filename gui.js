@@ -37,7 +37,7 @@ export function createApp(file = import.meta.dirname + '/openapi.yaml') {
   });
 
   app.use('/yaml', express.static(import.meta.dirname + '/node_modules/yaml/browser'));
-  for (const asset of ['forms.js', 'models.js', 'forms.css', 'designer.js', 'designer.css', 'sections.js']) {
+  for (const asset of ['globals.js', 'forms.js', 'models.js', 'forms.css', 'designer.js', 'designer.css', 'sections.js']) {
     app.get('/' + asset, (_, res) => res.sendFile(import.meta.dirname + '/' + asset));
   }
   app.get('/', (_, res) => res.sendFile(import.meta.dirname + '/index.html'));

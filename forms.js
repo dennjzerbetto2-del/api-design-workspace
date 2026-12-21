@@ -1,3 +1,4 @@
+import { globalSections, globalForm, stageGlobal } from './globals.js';
 import { parseDocument } from 'yaml';
 import { methods, categories, records, stage, template } from './models.js';
 
@@ -116,7 +117,7 @@ export function initForms(editor, message) {
   const refs = element('datalist');
   refs.id = 'availableRefs';
   dialog.append(refs);
-  options(category, categories);
+  options(category, { ...categories, ...globalSections });
   options(verb, Object.fromEntries(methods.map(m => [m, m.toUpperCase()])));
   function dirty() {
     pending = true;
@@ -134,7 +135,11 @@ export function initForms(editor, message) {
     status.textContent = changed ? 'Bozza pronta. Applica e poi salva openapi.yaml.' : 'Conferma ogni voce per aggiungerla alla bozza.';
     const nav = byId('records');
     nav.replaceChildren();
-    for (const item of records(doc, section)) {
+    const global = Object.hasOwn(globalSections, section);
+    byId('newItem').hidden = global;
+    record.querySelector('.identity').hidden = global;
+    identifier.disabled = global;
+    for (const item of global ? [] : records(doc, section)) {
       const row = button(item.label, () => { if (leave()) show(item.path); });
       row.setAttribute('aria-current', JSON.stringify(path) === JSON.stringify(item.path));
       nav.append(row);
@@ -154,6 +159,14 @@ export function initForms(editor, message) {
     byId('deleteItem').hidden = !path;
     const content = byId('fields');
     content.replaceChildren();
+    content.classList.remove('global-fields');
+    record.scrollTop = 0;
+    if (global) {
+      byId('formTitle').textContent = globalSections[section];
+      byId('deleteItem').hidden = section === 'info' || !doc.has(section);
+      read = globalForm(content, section, api, (parent, value) => group(parent, value, refs, dirty), dirty);
+      return;
+    }
     const first = Object.values(api.paths ?? {}).flatMap(item => methods.map(m => item?.[m]?.operationId)).find(Boolean);
     const value = path ? path.reduce((obj, key) => obj[key], api) : template(section, first);
     read = group(content, value, refs, dirty);
@@ -177,6 +190,12 @@ export function initForms(editor, message) {
   record.onsubmit = event => {
     event.preventDefault();
     try {
+      if (Object.hasOwn(globalSections, section)) {
+        doc = stageGlobal(doc, section, read());
+        changed = true;
+        show();
+        return;
+      }
       const key = identifier.value.trim();
       const endpoint = section === 'paths';
       if (endpoint ? !/^\/[^?#\s]*$/.test(key) : !/^[\w.-]+$/.test(key)) {
@@ -189,8 +208,9 @@ export function initForms(editor, message) {
     } catch (error) { status.textContent = error.message; }
   };
   byId('deleteItem').onclick = () => {
-    if (!confirm('Eliminare ' + path.join(' / ') + '?')) return;
-    doc = stage(doc, path, null);
+    const label = path ? path.join(' / ') : globalSections[section];
+    if (!confirm('Eliminare ' + label + '?')) return;
+    doc = path ? stage(doc, path, null) : stageGlobal(doc, section, undefined);
     changed = true;
     show();
   };
