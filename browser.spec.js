@@ -516,7 +516,7 @@ test('visual forms exchange endpoint and component changes with live MCP', { tim
   await category('paths');
   await field('Metodo').selectOption('post');
   await field('Percorso').fill('/projects');
-  await field('Valore summary').fill('Create project');
+  await field('Riepilogo endpoint').fill('Create project');
   await field('Tipo di 200').selectOption('ref');
   await field('Valore 200').selectOption('#/components/responses/Created');
   await click('Conferma voce');
@@ -534,7 +534,7 @@ test('visual forms exchange endpoint and component changes with live MCP', { tim
   await click('Conferma voce');
   await category('paths');
   await click('POST /projects');
-  await field('Valore summary').fill('Updated operation');
+  await field('Riepilogo endpoint').fill('Updated operation');
   await click('Conferma voce');
   await save();
   assert.match(await call('read_openapi'), /From GUI/);
@@ -665,7 +665,7 @@ test('endpoint forms round-trip parameters, body, responses and security through
   await click('Moduli API');
   await field('Metodo').selectOption('post');
   await field('Percorso').fill('/projects');
-  await field('Valore summary').fill('Create project');
+  await field('Riepilogo endpoint').fill('Create project');
   await click('+ Aggiungi parametro');
   await field('Nome parametro').fill('trace');
   await field('Posizione').selectOption('header');
@@ -775,6 +775,94 @@ test('endpoint examples, headers, links and callbacks round-trip through MCP', {
   assert.equal(await field('Descrizione link').inputValue(), 'Remote link');
   assert.equal(await field('Riepilogo callback').inputValue(), 'Remote event');
   for (const kind of ['esempio', 'header', 'link', 'callback']) await click('Rimuovi ' + kind);
+  await save();
+  assert.deepEqual(await read(), original);
+});
+
+test('endpoint metadata, tags, servers and docs round-trip without changing global or sibling settings', { timeout: 90000 }, async t => {
+  const { base, client } = await workspace(t);
+  const edit = await revisionClient(client);
+  const globals = {
+    tags: [{ name: 'Catalog' }], servers: [{ url: '/global' }],
+    externalDocs: { url: 'https://example.org/global' }
+  };
+  await edit('edit_entries', { edits: [
+    ...Object.entries(globals).map(([key, value]) => ({ action: 'add', path: [key], value })),
+    { action: 'add', path: ['paths', '/projects', 'servers'], value: [{ url: '/shared' }] },
+    { action: 'add', path: ['paths', '/projects', 'post'], value: {
+      operationId: 'createProject', responses: { '201': { description: 'Created' } }
+    } }
+  ] });
+  const read = async () => {
+    const reply = await client.callTool({ name: 'get_entry', arguments: { path: [] } });
+    return reply.structuredContent.value;
+  };
+  const original = await read();
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  await page.goto(base);
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const field = name => page.getByLabel(name, { exact: true });
+  const open = async () => {
+    await click('Moduli API');
+    await click('GET /projects');
+  };
+  const save = async () => {
+    await click('Conferma voce');
+    await click('Applica all’editor');
+    await page.locator('#forms').waitFor({ state: 'hidden' });
+    await click('Salva openapi.yaml');
+    await page.getByText('Salvato su disco').waitFor();
+  };
+  await page.getByRole('heading', { name: /Workspace Catalog/ }).waitFor();
+  await open();
+  await field('ID operazione').fill('createProject');
+  await click('Conferma voce');
+  await page.getByText(/ID operazione già usato/).waitFor();
+  await field('ID operazione').fill('browseProjects');
+  await field('Riepilogo endpoint').fill('Browse');
+  await field('Descrizione endpoint').fill('First line\nSecond line');
+  await field('Deprecato').selectOption('true');
+  await click('+ Aggiungi tag');
+  await field('Tag endpoint').fill('Catalog');
+  await click('+ Aggiungi tag');
+  await field('Tag endpoint').last().fill('Catalog');
+  await click('Conferma voce');
+  await page.getByText(/nomi dei tag devono essere univoci/).waitFor();
+  await field('Tag endpoint').last().fill('Local');
+  await field('Server endpoint').selectOption('local');
+  await click('+ Aggiungi server');
+  await field('URL server').fill('/local');
+  await field('Documentazione endpoint').selectOption('local');
+  await field('URL documentazione').fill('https://example.org/local');
+  await save();
+  const saved = await read();
+  assert.deepEqual(saved.paths['/projects'].get, {
+    ...original.paths['/projects'].get, operationId: 'browseProjects', summary: 'Browse',
+    description: 'First line\nSecond line', deprecated: true, tags: ['Catalog', 'Local'],
+    servers: [{ url: '/local' }], externalDocs: { url: 'https://example.org/local' }
+  });
+  const remote = await revisionClient(client);
+  await remote('update_endpoint', { path: '/projects', method: 'get', changes: {
+    summary: 'Remote summary', tags: ['Remote'], servers: [{ url: '/remote' }],
+    externalDocs: { url: 'https://example.org/remote' }, deprecated: false
+  } });
+  await page.getByText('Aggiornato da disco').waitFor();
+  await open();
+  assert.equal(await field('Riepilogo endpoint').inputValue(), 'Remote summary');
+  assert.equal(await field('Deprecato').inputValue(), 'false');
+  assert.equal(await field('Tag endpoint').inputValue(), 'Remote');
+  assert.equal(await field('URL server').inputValue(), '/remote');
+  assert.equal(await field('URL documentazione').inputValue(), 'https://example.org/remote');
+  await field('ID operazione').fill('listProjects');
+  await field('Riepilogo endpoint').fill(original.paths['/projects'].get.summary);
+  await field('Descrizione endpoint').fill('');
+  await field('Deprecato').selectOption({ value: '' });
+  await click('Rimuovi tag');
+  await field('Server endpoint').selectOption('off');
+  await field('Documentazione endpoint').selectOption('off');
   await save();
   assert.deepEqual(await read(), original);
 });

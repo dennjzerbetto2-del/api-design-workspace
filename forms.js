@@ -174,7 +174,7 @@ export function initForms(editor, message) {
     const first = Object.values(api.paths ?? {}).flatMap(item => methods.map(m => item?.[m]?.operationId)).find(Boolean);
     const value = path ? path.reduce((obj, key) => obj[key], api) : template(section, first);
     read = endpoint
-      ? operationForm(content, value, api, (panel, data, fixed) => group(panel, data, refs, dirty, fixed), dirty)
+      ? operationForm(content, value, api, (panel, data, fixed) => group(panel, data, refs, dirty, fixed), dirty, path)
       : group(content, value, refs, dirty);
     record.scrollTop = 0;
   }
