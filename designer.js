@@ -5,7 +5,7 @@ export function initDesigner(editor, message) {
   const ui = id => document.getElementById(id);
   const dialog = ui('designer');
   const current = () => editor.specSelectors.specStr();
-  let doc, original, path, adding, pending, changed;
+  let doc, original, path, adding, pending, changed, plain;
 
   function renderTree() {
     const tree = ui('tree');
@@ -46,7 +46,7 @@ export function initDesigner(editor, message) {
     ui('keyLabel').hidden = !create || !isMap(node);
     ui('key').value = '';
     ui('edit').hidden = !create && !keys.length;
-    const plain = !create && !collection && typeof node?.value === 'string';
+    plain = !create && !collection && typeof node?.value === 'string';
     ui('format').textContent = plain ? 'Testo' : 'Valore YAML';
     ui('value').value = create ? '' : plain ? node.value : stringify(node).trimEnd();
     ui('apply').disabled = !changed;
@@ -80,7 +80,7 @@ export function initDesigner(editor, message) {
       if (adding && key === '') throw Error('Inserisci la chiave.');
       const next = adding ? [...path, key] : path;
       const raw = ui('value').value;
-      const value = ui('format').textContent === 'Testo' ? raw : parse(raw);
+      const value = plain ? raw : parse(raw);
       change(doc, { action: adding ? 'add' : 'replace', path: next, value });
       changed = true;
       select(next);

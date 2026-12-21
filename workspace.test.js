@@ -412,3 +412,14 @@ test('targeted MCP reads and atomic edits support metadata, arrays and literal r
   ] }), /Invalid OpenAPI/);
   assert.equal(await call('read_openapi'), before);
 });
+
+test('targeted updates accept unquoted HTTP status keys without creating duplicates', async t => {
+  const { client, call } = await workspace(t);
+  const edit = await revisionClient(client);
+  const yaml = (await call('read_openapi')).replace("'200':", '200:');
+  await edit('save_openapi', { yaml });
+  const path = ['paths', '/projects', 'get', 'responses', '200'];
+  await edit('edit_entries', { edits: [{ action: 'replace', path: [...path, 'description'], value: 'Updated' }] });
+  await assert.rejects(edit('edit_entries', { edits: [{ action: 'add', path, value: {} }] }), /already exists/);
+  assert.match(await call('read_openapi'), /description: Updated/);
+});
