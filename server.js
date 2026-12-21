@@ -1,3 +1,4 @@
+import { locate, change } from './sections.js';
 import { parseDocument, isMap } from 'yaml';
 import { z } from 'zod';
 import { revision, saveContract } from './contract.js';
@@ -190,5 +191,49 @@ componentTool('link', 'delete', 'Remove an unused reusable link by component nam
 componentTool('callback', 'add', 'Create a reusable callback under components.callbacks. Map runtime expressions to OpenAPI Path Items.', { callback: fields });
 componentTool('callback', 'update', 'Replace the complete Path Item for each supplied expression. Null removes an expression.', { changes: fields });
 componentTool('callback', 'delete', 'Remove an unused reusable callback by component name.', {});
+
+// Literal path segments avoid escaping slashes in routes and media types.
+const segments = z.array(z.union([z.string(), z.number().int().nonnegative()]))
+  .describe('String keys or zero-based array indexes, e.g. ["paths","/projects","get"]');
+
+for (const list of [true, false]) {
+  server.registerTool(list ? 'list_entries' : 'get_entry', {
+    description: list ? 'List keys or indexes under any OpenAPI section. Use [] for root.'
+      : 'Read one OpenAPI entry by path, including metadata, operations and components.',
+    annotations: { readOnlyHint: true },
+    inputSchema: { path: segments }
+  }, async ({ path }) => {
+    const source = await readFile(file, 'utf8');
+    const doc = parseDocument(source);
+    if (doc.errors.length) throw doc.errors[0];
+    const node = locate(doc, path);
+    let value;
+    if (list) {
+      if (isMap(node)) value = node.items.map(pair => String(pair.key));
+      else if (Array.isArray(node.items)) value = node.items.map((_, i) => i);
+      else throw Error('Expected a map or list');
+    } else {
+      value = doc.toJS();
+      for (const key of path) value = value[key];
+    }
+    const result = { revision: revision(source).slice(1, -1), value };
+    return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
+  });
+}
+
+server.registerTool('edit_entries', {
+  description: 'Atomically edit OpenAPI entries including info, servers, tags, externalDocs and security. Parent must exist. Append at list length. Replace takes the complete value. Remove shifts later indexes.',
+  annotations: { readOnlyHint: false, destructiveHint: true },
+  inputSchema: {
+    revision: target.revision,
+    edits: z.array(z.object({
+      action: z.enum(['add', 'replace', 'remove']),
+      path: segments.min(1),
+      value: z.json().optional()
+    })).min(1).max(100)
+  }
+}, ({ revision, edits }) => editContract(revision, 'entries', doc => {
+  for (const edit of edits) change(doc, edit);
+}));
 
 await server.connect(new StdioServerTransport());

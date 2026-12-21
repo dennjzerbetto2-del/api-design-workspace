@@ -12,6 +12,7 @@ export async function workspace(t) {
   await copyFile('openapi.yaml', file);
   await copyFile('server.js', dir + '/server.js');
   await copyFile('contract.js', dir + '/contract.js');
+  await copyFile('sections.js', dir + '/sections.js');
   const http = createApp(file).listen(0, '127.0.0.1');
   t.after(() => http.close());
   await once(http, 'listening');

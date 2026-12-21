@@ -11,11 +11,33 @@
   #swagger-editor { flex: 1; min-height: 0; position: relative }
   .Pane2 { overflow-y: auto }
 </style>
-<header><button id="save" disabled>Salva openapi.yaml</button><output role="status">Caricamento…</output></header>
+<link rel="stylesheet" href="/designer.css">
+<script type="importmap">{"imports":{"yaml":"/yaml/index.js"}}</script>
+<header><strong>API Workspace</strong><button id="design" disabled>Struttura API</button><button id="save" disabled>Salva openapi.yaml</button><output role="status">Caricamento…</output></header>
+<dialog id="designer" aria-label="Struttura API">
+  <div class="top"><strong>Struttura API</strong><button id="cancel">Annulla</button></div>
+  <div class="columns">
+    <aside><input id="filter" type="search" placeholder="Cerca nel contratto" aria-label="Cerca nel contratto"><nav id="tree"></nav></aside>
+    <section>
+      <small id="trail"></small>
+      <h2 id="entry"></h2>
+      <div id="actions"><button id="add">Aggiungi voce</button><button id="remove">Elimina voce</button></div>
+      <form id="edit">
+        <label id="keyLabel">Chiave<input id="key" autocomplete="off"></label>
+        <label><span id="format">Valore</span><textarea id="value" spellcheck="false"></textarea></label>
+        <button class="primary">Conferma voce</button>
+        <button type="button" id="reset">Ripristina</button>
+      </form>
+      <p id="feedback" role="alert"></p>
+    </section>
+  </div>
+  <footer><span>Applica le modifiche, poi salva openapi.yaml.</span><button class="primary" id="apply">Applica all’editor</button></footer>
+</dialog>
 <div id="swagger-editor"></div>
 <script src="/swagger-editor-bundle.js"></script>
 <script src="/swagger-editor-standalone-preset.js"></script>
 <script type="module">
+  import { initDesigner } from '/designer.js'
   const save = document.querySelector('#save')
   const message = document.querySelector('output')
   const response = await fetch('/openapi.yaml').catch(() => null)
@@ -62,6 +84,7 @@
     queryConfigEnabled: false
   })
   editor.specActions.updateSpec(source)
+  const designer = initDesigner(editor, message)
   message.textContent = ''
   save.disabled = false
   save.onclick = async () => {
@@ -95,7 +118,7 @@
 
   async function refresh() {
     try {
-      if (save.disabled || document.hidden) return
+      if (save.disabled || designer.open || document.hidden) return
       const previous = revision
       const result = await fetch('/openapi.yaml', { headers: { 'If-None-Match': previous } })
       if (result.status === 304) return
@@ -103,7 +126,7 @@
       const next = result.headers.get('etag')
       if (next === previous) return
       const text = await result.text()
-      if (save.disabled || previous !== revision) return
+      if (save.disabled || designer.open || previous !== revision) return
       if (editor.specSelectors.specStr() !== source) {
         message.textContent = 'File modificato altrove. Copia le modifiche e ricarica.'
         return

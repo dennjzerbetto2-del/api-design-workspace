@@ -410,3 +410,37 @@ La POC non invia notifiche HTTP.
 - `delete_callback` riceve name e revision. Prima di eliminare un callback,
   rimuovi i riferimenti locali al componente. Se la validazione fallisce
   il file resta invariato.
+
+## Navigazione e modifiche mirate
+
+Dopo il riavvio del server, usa `list_entries` con `{"path":[]}` per
+elencare le chiavi principali. `get_entry` restituisce una voce e la sua
+revision. Usa stringhe per le chiavi (anche "200") e numeri per gli
+indici delle liste. Gli slash nei percorsi HTTP non vanno suddivisi.
+
+Per esempio, passa a `edit_entries` la revisione appena letta e le azioni
+da eseguire in ordine. Il server valida il risultato e salva una sola volta.
+Se una modifica fallisce, il file rimane invariato.
+
+```json
+{
+  "revision": "<revision>",
+  "edits": [
+    {"action":"replace","path":["info","title"],"value":"Catalogo"},
+    {"action":"add","path":["servers"],"value":[{"url":"/v1"}]},
+    {"action":"replace","path":["paths","/projects","get","summary"],"value":"Elenca progetti"}
+  ]
+}
+```
+
+Si possono inviare da 1 a 100 azioni. Il contenitore deve esistere.
+Usa add per nuove chiavi o per accodare alla lunghezza corrente della lista,
+replace per sostituire una voce e remove per eliminarla. Dopo la rimozione
+gli indici successivi diminuiscono di uno.
+
+Nella GUI apri **Struttura API**, cerca una chiave o un percorso e seleziona
+la voce. I testi sono modificabili direttamente. Per oggetti, elenchi e
+nuove voci usa un frammento YAML. Conferma ogni voce, scegli **Applica
+all’editor** e controlla l'anteprima prima di **Salva openapi.yaml**.
+Annulla chiude la finestra scartando le modifiche della finestra.
+La sincronizzazione automatica si sospende durante la modifica strutturata.
