@@ -11,6 +11,13 @@
   #swagger-editor { flex: 1; min-height: 0; position: relative }
   .Pane2 { overflow-y: auto }
   header select, header .action, .workspace button, .workspace input { padding:7px 10px; border:1px solid #bacbd8; border-radius:6px; background:white; color:#20354b; font:600 13px system-ui }
+  body > header { justify-content:space-between; font:13px system-ui }
+  header nav { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
+  header nav label { display:flex; align-items:center; gap:7px; color:#cee1ef }
+  header button:not(:disabled) { cursor:pointer }
+  header output:empty { display:none }
+  header output { width:100%; overflow-wrap:anywhere }
+  header button#save { margin:0; max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
   header select { max-width:210px }
   .workspace { border:0; border-radius:14px; padding:24px; color:#20354b; font:14px system-ui; width:min(440px,85vw) }
   .workspace::backdrop { background:#0a1c30a8 }
@@ -37,13 +44,30 @@
 <link rel="stylesheet" href="/designer.css">
 <script type="importmap">{"imports":{"yaml":"/yaml/index.js"}}</script>
 <link rel="stylesheet" href="/forms.css">
-<header><strong>Definizione API</strong>
-<select id="apiFile" aria-label="API selezionata"></select>
-<button class="action" id="newApi">Nuova API</button><button id="visual" disabled>Moduli API</button><button id="design" disabled>Struttura API</button><button id="save" disabled>Salva openapi.yaml</button><button class="action" id="publication">Pubblicazione</button><output role="status">Caricamento…</output></header>
+<header>
+<nav aria-label="Repository">
+  <strong>Repository API</strong>
+  <label>Namespace <select id="namespace"></select></label>
+  <select id="apiFile" aria-label="API selezionata"></select>
+  <button class="action" id="newApi">Nuova API</button>
+</nav>
+<nav aria-label="Bozza">
+  <button id="visual" disabled>Moduli API</button>
+  <button id="design" disabled>Struttura API</button>
+  <button id="save" disabled>Salva openapi.yaml</button>
+  <button class="action" id="publication">Pubblicazione</button>
+</nav>
+<output role="status">Caricamento…</output>
+</header>
 <dialog class="workspace" id="createApi">
   <form id="creation">
     <h2>Nuova bozza</h2>
     <p>Inizia con OpenAPI 3.1 oppure importa una specifica YAML.</p>
+    <label>Namespace di destinazione
+      <input id="destination" list="spaces" maxlength="64" pattern="[a-zA-Z0-9][a-zA-Z0-9_\-]{0,63}" placeholder="Generale (senza namespace)">
+    </label>
+    <datalist id="spaces"></datalist>
+    <small>Scegli o scrivi un nuovo namespace, ad esempio Provisioning. Lascia vuoto per Generale.</small>
     <label>Importa YAML (facoltativo)<input id="importFile" type="file" accept=".yaml,.yml"></label>
     <label>Nome file<input id="filename" required pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]{0,119}\.ya?ml" placeholder="catalogo.yaml"></label>
     <p role="alert" id="createError"></p>

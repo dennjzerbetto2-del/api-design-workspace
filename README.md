@@ -18,10 +18,28 @@ in `workspace.sqlite` nella radice del progetto. Da quel momento il database
 modifiche manuali a quel file non aggiornano il catalogo. Il database è
 escluso da Git. Con entrambi i processi fermi, copialo per fare un backup.
 
+### Repository e namespace
+
+Nel menu **Repository API** scegli prima il namespace e poi il file. Cambiando
+namespace si apre il primo file in ordine alfabetico. Le bozze preesistenti
+restano in **Generale (senza namespace)** e conservano gli URL pubblicati.
+
+In **Nuova API** scegli una destinazione esistente o scrivi un nome nuovo.
+Il namespace nasce con la prima bozza. Lascia vuoto il campo per Generale.
+Sono ammessi da 1 a 64 caratteri ASCII, con una lettera o cifra iniziale,
+poi lettere, cifre, trattini o underscore. Le maiuscole sono significative.
+Il raggruppamento è logico in SQLite e non introduce permessi di accesso.
+
+MCP usa la chiave completa restituita da `list_apis` per ogni operazione.
+Ad esempio `Provisioning/ordini.yaml` ed `Ecommerce/ordini.yaml` hanno
+revisioni e pubblicazioni indipendenti. Negli URL HTTP il separatore viene
+codificato come `%2F`. Il menu **File** di Swagger modifica il documento
+aperto. Per importare una nuova API nel repository usa **Nuova API**.
+
 ### Definizione API
 
 Con **Nuova API** crea una bozza OpenAPI 3.1 o importa un file YAML
-valido fino a 1 MiB. Usa nomi distinti come `ordini.yaml` e `clienti.yml`.
+valido fino a 1 MiB. Dentro ogni namespace usa nomi distinti come `ordini.yaml` e `clienti.yml`.
 Ogni documento è autonomo. Il selettore apre la bozza scelta nella scheda
 corrente. **Salva** aggiorna solo quella bozza dopo la validazione.
 Negli esempi seguenti **Salva openapi.yaml** indica il pulsante della bozza

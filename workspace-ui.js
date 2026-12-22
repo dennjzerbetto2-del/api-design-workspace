@@ -11,16 +11,33 @@ export async function initWorkspace(isDirty, getRevision, getText) {
   const releases = byId('releases');
   const publish = byId('publish');
   const feedback = byId('releaseStatus');
+  const namespace = byId('namespace');
+  const destination = byId('destination');
+  const group = name => name.includes('/') ? name.split('/')[0] : '';
+  const basename = name => name.split('/').at(-1);
+  const current = group(selected);
+  let files = [];
   async function refreshNames() {
     const response = await fetch('/apis');
     if (!response.ok) throw Error();
     const names = await response.json();
-    if (names.length === selector.length && names.every((name, i) => selector.options[i].value === name)) return;
-    selector.replaceChildren(...names.map(name => new Option(name, name)));
+    if (names.length === files.length && names.every((name, i) => files[i] === name)) return;
+    files = names;
+    const groups = [...new Set(files.map(group))].sort();
+    namespace.replaceChildren(...groups.map(key => new Option(key || 'Generale (senza namespace)', key)));
+    namespace.value = current;
+    byId('spaces').replaceChildren(...groups.filter(Boolean).map(key => new Option(key, key)));
+    selector.replaceChildren(...files.filter(name => group(name) === current)
+      .map(name => new Option(basename(name), name)));
     selector.value = selected;
   }
   await refreshNames();
-  byId('save').textContent = 'Salva ' + selected;
+  byId('save').textContent = 'Salva ' + basename(selected);
+  namespace.onchange = () => {
+    const next = files.find(name => group(name) === namespace.value);
+    if (next && canLeave()) location.assign('?api=' + encodeURIComponent(next));
+    else namespace.value = current;
+  };
   function canLeave() {
     return !byId('save').disabled && (!isDirty() || confirm('Scartare le modifiche non salvate?'));
   }
@@ -29,7 +46,9 @@ export async function initWorkspace(isDirty, getRevision, getText) {
     else selector.value = selected;
   };
   byId('newApi').onclick = () => {
-    if (canLeave()) create.showModal();
+    if (!canLeave()) return;
+    destination.value = current;
+    create.showModal();
   };
   byId('importFile').onchange = event => {
     const file = event.target.files[0];
@@ -37,7 +56,8 @@ export async function initWorkspace(isDirty, getRevision, getText) {
   };
   byId('creation').onsubmit = async event => {
     event.preventDefault();
-    const name = byId('filename').value.trim();
+    const filename = byId('filename').value.trim();
+    const name = destination.value ? destination.value + '/' + filename : filename;
     const file = byId('importFile').files[0];
     const error = byId('createError');
     const submit = byId('createDraft');
@@ -45,7 +65,7 @@ export async function initWorkspace(isDirty, getRevision, getText) {
     try {
       if (file?.size > 1048576) throw Error('Il documento supera 1 MiB.');
       const body = file ? await file.text() : stringify({
-        openapi: '3.1.0', info: { title: name.replace(/\.ya?ml$/, ''), version: '1.0.0' }, paths: {}
+        openapi: '3.1.0', info: { title: filename.replace(/\.ya?ml$/, ''), version: '1.0.0' }, paths: {}
       });
       const result = await fetch('/apis/' + encodeURIComponent(name), { method: 'POST', body });
       if (!result.ok) throw Error(result.status === 409 ? 'Nome già in uso.' : 'Controlla il nome e la validità del documento OpenAPI.');

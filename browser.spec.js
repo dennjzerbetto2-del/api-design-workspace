@@ -1292,3 +1292,38 @@ test('OpenAPI 3.1 keeps Swagger Editor menus, draft downloads and Insert actions
   await page.getByText('Salvato su disco').waitFor();
   assert.match((await read()).content[0].text, /\/extra/);
 });
+
+test('namespaces isolate identical filenames across the GUI, MCP and releases', async t => {
+  const { base, client } = await workspace(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(15000);
+  const apiFile = 'Provisioning/orders.yaml';
+  const invoke = async (name, args) => {
+    const result = await client.callTool({ name, arguments: args });
+    assert.ok(!result.isError, result.content[0].text);
+    return result;
+  };
+  await page.goto(base);
+  await page.click('#newApi');
+  await page.fill('#destination', 'Provisioning');
+  await page.fill('#filename', 'orders.yaml');
+  await page.click('#createDraft');
+  await page.waitForURL(/Provisioning%2Forders.yaml/);
+  await page.waitForSelector('#save:enabled');
+  assert.equal(await page.inputValue('#namespace'), 'Provisioning');
+  const read = await invoke('read_openapi', { apiFile });
+  const published = await invoke('publish_api', { apiFile, revision: read.structuredContent.revision });
+  const path = new URL(published.structuredContent.url).pathname;
+  assert.equal(await (await fetch(base + path)).text(), read.content[0].text);
+  const other = 'Ecommerce/orders.yaml';
+  await invoke('create_api', { apiFile: other, title: 'Shop' });
+  await page.selectOption('#namespace', 'Ecommerce');
+  await page.waitForURL(/Ecommerce%2Forders.yaml/);
+  await page.waitForSelector('#save:enabled');
+  assert.equal(await page.inputValue('#apiFile'), other);
+  assert.deepEqual((await invoke('list_versions', { apiFile: other })).structuredContent.versions, []);
+  await page.selectOption('#namespace', '');
+  await page.waitForURL(/api=openapi.yaml/);
+});

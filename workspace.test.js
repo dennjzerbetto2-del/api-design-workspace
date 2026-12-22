@@ -472,7 +472,9 @@ test('MCP creates, imports and publishes only the requested revision', async t =
   assert.ok((await invoke('create_api')).isError);
   assert.ok((await invoke('import_api', { yaml: await call('read_openapi') })).isError);
   assert.ok((await invoke('import_api', { apiFile: 'invalid.yaml', yaml: 'bad' })).isError);
-  assert.ok((await invoke('create_api', { apiFile: '../test.yaml' })).isError);
+  for (const invalid of ['../test.yaml', '/test.yaml', 'a/b/test.yaml', 'a%2Fb/test.yaml', 'a'.repeat(65) + '/test.yaml']) {
+    assert.ok((await invoke('create_api', { apiFile: invalid })).isError);
+  }
   assert.ok((await invoke('list_versions', { apiFile: 'invalid.yaml' })).isError);
   assert.ok((await invoke('publish_api')).isError);
   const yaml = '# preserved\n' + await call('read_openapi');

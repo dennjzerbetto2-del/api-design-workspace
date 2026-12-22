@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { revision, validateContract, SaveError } from './contract.js';
 
-export const filename = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,119}\.ya?ml$/;
+export const filename = /^(?:[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\/)?[a-zA-Z0-9][a-zA-Z0-9_.-]{0,119}\.ya?ml$/;
 export const defaultApi = 'openapi.yaml';
 
 export class Catalog {

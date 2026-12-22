@@ -21,7 +21,7 @@ server.registerTool('list_apis', {
   description: 'List available YAML drafts for apiFile', annotations: { readOnlyHint: true }
 }, async () => ({ content: [{ type: 'text', text: JSON.stringify(catalog.list()) }] }));
 
-const namedApi = z.string().regex(filename).describe('Explicit YAML filename in the local catalog');
+const namedApi = z.string().regex(filename).describe('YAML filename, optionally prefixed with a namespace, e.g. Provisioning/orders.yaml');
 const writeNew = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
 function jsonResult(value) {
@@ -41,7 +41,7 @@ server.registerTool('create_api', {
     version: z.string().trim().min(1).default('1.0.0').describe('OpenAPI info.version')
   }
 }, ({ apiFile, title, version }) => newDraft(apiFile, stringify({
-  openapi: '3.1.0', info: { title: title ?? apiFile.replace(/\.ya?ml$/, ''), version }, paths: {}
+  openapi: '3.1.0', info: { title: title ?? apiFile.split('/').at(-1).replace(/\.ya?ml$/, ''), version }, paths: {}
 })));
 
 server.registerTool('import_api', {
@@ -52,7 +52,7 @@ server.registerTool('import_api', {
 
 function publication(apiFile, row) {
   return { apiFile, version: row.version, created: row.created.replace(' ', 'T') + 'Z',
-    url: 'http://127.0.0.1:8080/published/' + apiFile + '/' + row.version + '.yaml' };
+    url: 'http://127.0.0.1:8080/published/' + encodeURIComponent(apiFile) + '/' + row.version + '.yaml' };
 }
 
 server.registerTool('publish_api', {
