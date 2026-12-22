@@ -51,6 +51,12 @@ corrente. Se il file usa OpenAPI 3.1 la pagina passa subito all'editor 3.1.
 Il database cambia solo premendo **Salva**. Per conservare la bozza corrente
 e registrare il file come API separata usa **Nuova API → Importa YAML**.
 
+Anche in OpenAPI 3.1 la barra di Swagger Editor offre **File**, **Edit**,
+**Insert** e **About**. File esporta il testo corrente anche prima del
+salvataggio. Insert aggiorna la bozza nell’editor e può riformattare lo YAML.
+Per rendere le modifiche disponibili a MCP premi **Salva**. I generatori
+remoti di client e server sono disattivati nella vista 3.1.
+
 In **Moduli API → Informazioni API** modifica il riepilogo. In **Schemi** o
 negli schemi locali degli endpoint trovi tipi multipli (incluso null),
 vincoli, riferimenti, proprietà annidate e obbligatorie, elementi degli array,

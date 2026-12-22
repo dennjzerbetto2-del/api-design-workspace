@@ -19,7 +19,8 @@
   .workspace .primary { background:#126355; color:white }
   .workspace button:disabled { opacity:.5 }
   .workspace a { color:#165e94 }
-  .split31 { display:grid; grid-template-columns: minmax(0, 42%) minmax(0, 58%) }
+  #menu31 { grid-column:1 / -1; position:relative; z-index:20 }
+  .split31 { display:grid; grid-template-rows:auto minmax(0,1fr); grid-template-columns: minmax(0, 42%) minmax(0, 58%) }
   .split31 > section { overflow:auto; border-left:1px solid #c9d6df }
   #validation31 { margin:0; padding:12px; background:#edf6f5; color:#134a49; white-space:pre-wrap; overflow-wrap:anywhere }
   #releases { width:min(820px,90vw); max-height:84vh; overflow:auto }
@@ -31,7 +32,7 @@
   #report .relation span:nth-child(2) { font:20px system-ui; background:none }
   #report summary { cursor:pointer; padding:8px 0; font-weight:600 }
   #versions div { display:flex; gap:20px; flex-wrap:wrap }
-  @media(max-width:740px){ .split31 { grid-template-columns:100%; grid-template-rows:45% 55% } }
+  @media(max-width:740px){ .split31 { grid-template-columns:100%; grid-template-rows:auto minmax(0,45fr) minmax(0,55fr) } }
 </style>
 <link rel="stylesheet" href="/designer.css">
 <script type="importmap">{"imports":{"yaml":"/yaml/index.js"}}</script>
@@ -166,7 +167,7 @@
             nextRoot.id = oldRoot.id
             oldRoot.replaceWith(nextRoot)
             try {
-              active = await editor31(text)
+              active = await editor31(text, () => source)
               use31 = true
               message.textContent = 'File importato · Modifiche da salvare nella bozza corrente'
             } catch {
@@ -178,7 +179,7 @@
       }
     }
   }
-  let active = use31 ? await editor31(source) : SwaggerEditorBundle({
+  let active = use31 ? await editor31(source, () => source) : SwaggerEditorBundle({
     plugins: [refreshOperationReferences, versionedImport],
     dom_id: '#swagger-editor',
     layout: 'StandaloneLayout',
