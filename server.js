@@ -1,6 +1,6 @@
 import { target as pathTarget, lookup, sharedRoutes } from './path-refs.js';
 import { locate, change } from './sections.js';
-import { parseDocument, isMap } from 'yaml';
+import { parseDocument, isMap, stringify } from 'yaml';
 import { z } from 'zod';
 import { Catalog, filename, defaultApi } from './catalog.js';
 import { validateContract } from './contract.js';
@@ -20,6 +20,67 @@ function tool(name, description, run) {
 server.registerTool('list_apis', {
   description: 'List available YAML drafts for apiFile', annotations: { readOnlyHint: true }
 }, async () => ({ content: [{ type: 'text', text: JSON.stringify(catalog.list()) }] }));
+
+const namedApi = z.string().regex(filename).describe('Explicit YAML filename in the local catalog');
+const writeNew = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+
+function jsonResult(value) {
+  return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value };
+}
+
+async function newDraft(apiFile, yaml) {
+  const tag = await catalog.create(apiFile, yaml);
+  return jsonResult({ apiFile, revision: tag.slice(1, -1) });
+}
+
+server.registerTool('create_api', {
+  description: 'Create a new empty OpenAPI 3.1 draft. Does not publish or overwrite.',
+  annotations: writeNew,
+  inputSchema: {
+    apiFile: namedApi, title: z.string().trim().min(1).optional(),
+    version: z.string().trim().min(1).default('1.0.0').describe('OpenAPI info.version')
+  }
+}, ({ apiFile, title, version }) => newDraft(apiFile, stringify({
+  openapi: '3.1.0', info: { title: title ?? apiFile.replace(/\.ya?ml$/, ''), version }, paths: {}
+})));
+
+server.registerTool('import_api', {
+  description: 'Import complete YAML text into a new draft. Does not publish or overwrite.',
+  annotations: writeNew,
+  inputSchema: { apiFile: namedApi, yaml: z.string().min(1) }
+}, ({ apiFile, yaml }) => newDraft(apiFile, yaml));
+
+function publication(apiFile, row) {
+  return { apiFile, version: row.version, created: row.created.replace(' ', 'T') + 'Z',
+    url: 'http://127.0.0.1:8080/published/' + apiFile + '/' + row.version + '.yaml' };
+}
+
+server.registerTool('publish_api', {
+  description: 'Publish an immutable local snapshot of the exact saved draft revision. Only publish on explicit request.',
+  annotations: writeNew,
+  inputSchema: { apiFile: namedApi, revision: z.string().regex(/^[a-f0-9]{64}$/) }
+}, async ({ apiFile, revision }) => {
+  const row = await catalog.publish(apiFile, '"' + revision + '"');
+  return jsonResult(publication(apiFile, row));
+});
+
+server.registerTool('list_versions', {
+  description: 'List immutable local publications newest first. URLs require the GUI server.',
+  annotations: { readOnlyHint: true },
+  inputSchema: { apiFile }
+}, async ({ apiFile }) => {
+  catalog.read(apiFile);
+  return jsonResult({ versions: catalog.history(apiFile).map(row => publication(apiFile, row)) });
+});
+
+server.registerTool('read_version', {
+  description: 'Read the exact published YAML by publication number, independent of the current draft.',
+  annotations: { readOnlyHint: true },
+  inputSchema: { apiFile, version: z.number().int().positive() }
+}, async ({ apiFile, version }) => ({
+  content: [{ type: 'text', text: catalog.release(apiFile, version) }],
+  structuredContent: { apiFile, version }
+}));
 
 server.registerTool('read_openapi', {
   inputSchema: { apiFile },

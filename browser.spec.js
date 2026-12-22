@@ -1098,3 +1098,41 @@ test('create, publish and switch independent drafts with live MCP edits', async 
   await click('Pubblicazione');
   await page.getByText('Nessuna versione pubblicata.').waitFor();
 });
+
+test('MCP catalog and publications synchronize with the open GUI', async t => {
+  const { base, client, call } = await workspace(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  const apiFile = 'live.yml';
+  const invoke = async (name, args = {}) => {
+    const result = await client.callTool({ name, arguments: { apiFile, ...args } });
+    assert.ok(!result.isError, result.content[0].text);
+    return result;
+  };
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  await page.goto(base);
+  const selector = page.getByLabel('API selezionata');
+  await selector.locator('option[value="openapi.yaml"]').waitFor({ state: 'attached' });
+  await invoke('create_api', { apiFile: 'extra.yaml' });
+  const yaml = (await call('read_openapi')).replace('Workspace Catalog', 'Live orders');
+  const imported = await invoke('import_api', { yaml });
+  await selector.locator('option[value="extra.yaml"]').waitFor({ state: 'attached' });
+  assert.equal(await selector.inputValue(), 'openapi.yaml');
+  await selector.selectOption(apiFile);
+  await page.getByRole('heading', { name: /Live orders/ }).waitFor();
+  await click('Pubblicazione');
+  await page.getByText('Nessuna versione pubblicata.').waitFor();
+  await invoke('publish_api', imported.structuredContent);
+  const link = page.getByRole('link', { name: /Versione 1/ });
+  assert.equal(await (await fetch(base + await link.getAttribute('href'))).text(), yaml);
+  await click('Torna alla definizione');
+  await invoke('save_openapi', { ...imported.structuredContent, yaml: yaml.replace('Live orders', 'Updated orders') });
+  await page.getByText('Aggiornato da disco').waitFor();
+  await click('Pubblicazione');
+  await click('Pubblica versione');
+  await page.getByRole('link', { name: /Versione 2/ }).waitFor();
+  assert.match((await invoke('read_version', { version: 2 })).content[0].text, /Updated orders/);
+  assert.equal((await invoke('read_version', { version: 1 })).content[0].text, yaml);
+});

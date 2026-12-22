@@ -33,14 +33,16 @@ export class Catalog {
   }
 
   insert(name, yaml) {
-    return this.db.prepare('INSERT OR IGNORE INTO drafts VALUES (?, ?, ?)')
-      .run(name, yaml, revision(name + '\0' + yaml)).changes;
+    return this.db.prepare('INSERT OR IGNORE INTO drafts VALUES (?, ?, ?) RETURNING tag')
+      .get(name, yaml, revision(name + '\0' + yaml))?.tag;
   }
 
   async create(name, yaml) {
     if (!filename.test(name)) throw new SaveError(400, 'Nome YAML non valido');
     await validateContract(yaml);
-    if (!this.insert(name, yaml)) throw new SaveError(409, 'Nome già in uso');
+    const tag = this.insert(name, yaml);
+    if (!tag) throw new SaveError(409, 'Nome già in uso');
+    return tag;
   }
 
   read(name) {
@@ -65,11 +67,13 @@ export class Catalog {
     // Compare and snapshot in one statement, even across GUI and MCP processes.
     const result = this.db.prepare(`INSERT INTO releases(name, version, yaml, tag)
       SELECT name, (SELECT coalesce(max(version),0)+1 FROM releases WHERE name=?), yaml, tag
-      FROM drafts WHERE name=? AND tag=? ON CONFLICT(name, tag) DO NOTHING`).run(name, name, expected);
-    if (!result.changes) {
+      FROM drafts WHERE name=? AND tag=? ON CONFLICT(name, tag) DO NOTHING
+      RETURNING version, created`).get(name, name, expected);
+    if (!result) {
       if (this.read(name).tag !== expected) throw new SaveError(412, 'Revision conflict');
       throw new SaveError(409, 'Versione già pubblicata');
     }
+    return result;
   }
 
   history(name) {

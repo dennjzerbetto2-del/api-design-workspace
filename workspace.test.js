@@ -456,3 +456,38 @@ test('SQLite isolates YAML revisions and enforces immutable, independent release
   assert.equal(await (await fetch(url)).text(), yaml);
   assert.deepEqual(catalog.history('openapi.yaml'), []);
 });
+
+test('MCP creates, imports and publishes only the requested revision', async t => {
+  const { base, client, call } = await workspace(t);
+  const apiFile = 'orders.yaml';
+  const invoke = (name, args = {}) => client.callTool({ name, arguments: { apiFile, ...args } });
+  const result = async (name, args) => {
+    const response = await invoke(name, args);
+    assert.ok(!response.isError, response.content[0].text);
+    return response.structuredContent;
+  };
+  const created = await result('create_api', { title: 'Orders', version: '2.0' });
+  assert.match((await invoke('read_openapi')).content[0].text, /title: Orders/);
+  assert.deepEqual((await result('list_versions')).versions, []);
+  assert.ok((await invoke('create_api')).isError);
+  assert.ok((await invoke('import_api', { yaml: await call('read_openapi') })).isError);
+  assert.ok((await invoke('import_api', { apiFile: 'invalid.yaml', yaml: 'bad' })).isError);
+  assert.ok((await invoke('create_api', { apiFile: '../test.yaml' })).isError);
+  assert.ok((await invoke('list_versions', { apiFile: 'invalid.yaml' })).isError);
+  assert.ok((await invoke('publish_api')).isError);
+  const yaml = '# preserved\n' + await call('read_openapi');
+  const imported = await result('import_api', { apiFile: 'shop.yml', yaml });
+  assert.ok((await invoke('publish_api', { revision: imported.revision })).isError);
+  const first = await result('publish_api', imported);
+  assert.equal(first.version, 1);
+  assert.equal(await (await fetch(base + new URL(first.url).pathname)).text(), yaml);
+  assert.ok((await invoke('publish_api', imported)).isError);
+  const edited = await result('save_openapi', { ...imported, yaml: yaml.replace('Workspace Catalog', 'Shop') });
+  assert.ok((await invoke('publish_api', imported)).isError);
+  const second = await result('publish_api', { apiFile: imported.apiFile, revision: edited.revision });
+  assert.equal(second.version, 2);
+  assert.deepEqual((await result('list_versions', { apiFile: imported.apiFile })).versions, [second, first]);
+  assert.equal((await invoke('read_version', { apiFile: imported.apiFile, version: 1 })).content[0].text, yaml);
+  assert.ok((await invoke('read_version', { version: 1 })).isError);
+  assert.equal((await result('publish_api', created)).version, 1);
+});
