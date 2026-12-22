@@ -82,3 +82,22 @@ test('path references support chains, escapes and independent copies', async () 
   assert.equal(target(component, '/a').item.summary, 'Reusable');
   await validateContract(local.toString());
 });
+
+test('reusable path items require 3.1 and protect links and sibling components', async () => {
+  const doc = parseDocument(await readFile('openapi.yaml', 'utf8'));
+  const key = ['components', 'pathItems', 'Catalog'];
+  const item = { get: template('paths'), 'x-owner': 'team' };
+  assert.throws(() => stage(doc, null, key, item), /3\.1/);
+  doc.set('openapi', '3.1.0');
+  const created = stage(doc, null, key, item);
+  const alias = ['components', 'pathItems', 'Alias'];
+  const linked = stage(created, null, alias, { $ref: '#/components/pathItems/Catalog' });
+  assert.throws(() => stage(linked, key, null), /Alias/);
+  assert.throws(() => stage(linked, key, [...key.slice(0, 2), 'New'], item), /Alias/);
+  const edited = stage(linked, key, key, { ...item, summary: 'Updated' });
+  await validateContract(edited.toString());
+  assert.equal(edited.getIn([...key, 'x-owner']), 'team');
+  assert.equal(edited.getIn([...alias, '$ref']), '#/components/pathItems/Catalog');
+  const removed = stage(stage(edited, alias, null), key, null);
+  assert.deepEqual(removed.toJS(), doc.toJS());
+});

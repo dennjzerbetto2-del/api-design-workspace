@@ -1,6 +1,6 @@
 # API Design Workspace
 
-POC locale con Swagger Editor (Apache 2.0), OpenAPI 3.0.3 e server MCP dedicato.
+POC locale con Swagger Editor (Apache 2.0), OpenAPI 3.0 e 3.1, SQLite e server MCP dedicato.
 GET /projects è un esempio di contratto senza backend.
 
 ## Avvio con Node.js 24.2 o successivo
@@ -12,13 +12,40 @@ npm start
 ```
 
 Apri http://127.0.0.1:8080 per modificare lo YAML e leggere l'anteprima.
-Premi **Salva openapi.yaml** e attendi «Salvato su disco». Il server
-sostituisce il file nella radice del progetto dopo la validazione (max 1 MiB).
-Usa l'indirizzo 127.0.0.1 indicato sopra. Il salvataggio accetta solo
-richieste dalla stessa origine locale. Se un'altra scheda ha salvato,
-copia le tue modifiche, ricarica e integrale nella versione aggiornata.
-Il menu File resta disponibile per scaricare una copia separata.
-Controlla il diff e rilancia npm test prima del commit.
+Al primo avvio della GUI o del server MCP il catalogo importa `openapi.yaml`
+in `workspace.sqlite` nella radice del progetto. Da quel momento il database
+è la fonte condivisa. I salvataggi non modificano il file iniziale e le
+modifiche manuali a quel file non aggiornano il catalogo. Il database è
+escluso da Git. Con entrambi i processi fermi, copialo per fare un backup.
+
+### Definizione API
+
+Con **Nuova API** crea una bozza OpenAPI 3.1 o importa un file YAML
+valido fino a 1 MiB. Usa nomi distinti come `ordini.yaml` e `clienti.yml`.
+Ogni documento è autonomo. Il selettore apre la bozza scelta nella scheda
+corrente. **Salva** aggiorna solo quella bozza dopo la validazione.
+Negli esempi seguenti **Salva openapi.yaml** indica il pulsante della bozza
+iniziale. Il menu File permette di esportare una copia.
+Le scritture HTTP richiedono la stessa origine locale e gli aggiornamenti
+richiedono la revisione corrente. In caso di conflitto copia le modifiche
+e integrale dopo aver ricaricato la bozza.
+
+Con OpenAPI 3.1 vai in **Moduli API → Percorsi riutilizzabili**, assegna un
+nome come `Catalog`, imposta metadati, server e parametri, poi usa
+**Aggiungi metodo** e configura le operazioni. Conferma la voce e collegala
+in **Percorsi condivisi** usando `#/components/pathItems/Catalog`.
+Per eliminarla o rinominarla scollega prima i riferimenti. Applica le
+modifiche e salva la bozza. La categoria è nascosta nei documenti 3.0.
+
+### Pubblicazione
+
+Apri **Pubblicazione** e scegli **Pubblica versione** per fissare una copia
+della bozza salvata. Ogni API ha una propria numerazione progressiva
+indipendente da `info.version`. Uno stesso contenuto si pubblica una volta.
+La cronologia offre URL locali in sola lettura, per esempio
+`http://127.0.0.1:8080/published/ordini.yaml/1.yaml`. Le versioni restano
+immutate dopo i salvataggi successivi. Per consultarle il server locale
+deve essere attivo. La POC è destinata all'uso locale senza autenticazione.
 
 ## Client MCP
 
@@ -39,7 +66,9 @@ su stdio anche a GUI spenta.
 
 Chiedi al client di elencare le operazioni con list_operations, leggere
 il documento con read_openapi o verificarlo con validate_openapi.
-Ogni chiamata rilegge il file salvato. Le modifiche nel browser restano
+Usa `list_apis` per elencare le bozze. Passa `"apiFile": "ordini.yaml"`
+a ogni strumento di lettura o scrittura per lavorare su quella bozza.
+Se omesso, il nome predefinito è `openapi.yaml`. Ogni chiamata rilegge la bozza salvata. Le modifiche nel browser restano
 locali fino al salvataggio. Il server MCP non richiede riavvio. Usa un singolo documento con percorsi
 definiti direttamente in paths o tramite riferimenti locali. I riferimenti esterni non vengono risolti.
 
@@ -60,14 +89,13 @@ strumento. Autorizza la scrittura solo per client fidati.
    versione in `structuredContent.revision` (serve un client che esponga i risultati strutturati).
 2. Modifica lo YAML e chiama `save_openapi` con `yaml` (documento completo)
    e `revision` (versione letta). Il server valida e sostituisce solo
-   openapi.yaml, con lo stesso limite di 1 MiB della GUI.
+   la bozza selezionata, con lo stesso limite di 1 MiB della GUI.
 3. In caso di conflitto rileggi il file e integra le modifiche prima di riprovare.
 
 La scheda visibile controlla la versione ogni due secondi. Se ci sono
 modifiche locali conserva la bozza e mostra un avviso. Altrimenti aggiorna
-editor e anteprima. I salvataggi da GUI e MCP condividono openapi.yaml.lock.
-Dopo un arresto anomalo, verifica che il processo indicato nel file di lock
-sia terminato prima di rimuovere un lock residuo.
+editor e anteprima. Le scritture da GUI e MCP usano un aggiornamento
+atomico condizionato alla revisione della bozza in SQLite.
 
 ## Singoli endpoint via MCP
 
@@ -460,8 +488,8 @@ della riga. I nomi dei campi seguono OpenAPI, ad esempio summary e responses.
    rimuove la voce dalla bozza dopo conferma.
 2. Aggiorna anche i riferimenti se rinomini o elimini un componente.
 3. **Applica all’editor** valida il gruppo di modifiche senza scrivere su disco.
-4. Controlla l'anteprima e premi **Salva openapi.yaml** per pubblicare
-   le modifiche sul file locale letto da MCP.
+4. Controlla l'anteprima e premi **Salva openapi.yaml** per salvare
+   la bozza letta da MCP.
 
 **Annulla** scarta la bozza del modulo. Durante la modifica il refresh è
 sospeso. Se MCP salva nel frattempo, il controllo di versione protegge il

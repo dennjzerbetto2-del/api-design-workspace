@@ -106,6 +106,12 @@ export function operationForm(parent, operation, api, advanced, dirty, previous,
   function metadata(result) {
     const identifier = id.value.trim();
     if (identifier) {
+      for (const [name, item] of Object.entries(api.components?.pathItems ?? {})) {
+        for (const method of methods) {
+          if (previous?.[0] === 'components' && previous[2] === name && previous[3] === method) continue;
+          if (item?.[method]?.operationId === identifier) throw Error('ID operazione già usato da ' + method.toUpperCase() + ' in ' + name);
+        }
+      }
       for (const [route, item] of Object.entries(api.paths ?? {})) {
         for (const method of methods) {
           if (previous?.[1] === route && previous[2] === method) continue;

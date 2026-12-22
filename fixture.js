@@ -2,6 +2,7 @@ import { mkdtemp, copyFile, rm } from 'node:fs/promises';
 import { once } from 'node:events';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Catalog } from './catalog.js';
 import { createApp } from './gui.js';
 
 export async function workspace(t) {
@@ -14,7 +15,10 @@ export async function workspace(t) {
   await copyFile('contract.js', dir + '/contract.js');
   await copyFile('sections.js', dir + '/sections.js');
   await copyFile('path-refs.js', dir + '/path-refs.js');
-  const http = createApp(file).listen(0, '127.0.0.1');
+  await copyFile('catalog.js', dir + '/catalog.js');
+  const catalog = new Catalog(dir + '/workspace.sqlite');
+  t.after(() => catalog.db.close());
+  const http = createApp(catalog).listen(0, '127.0.0.1');
   t.after(() => http.close());
   await once(http, 'listening');
   const base = 'http://127.0.0.1:' + http.address().port;
@@ -28,7 +32,7 @@ export async function workspace(t) {
     if (result.isError) throw Error(result.content[0].text);
     return result.content[0].text;
   }
-  return { base, file, call, client };
+  return { base, catalog, call, client };
 }
 
 export async function revisionClient(client) {

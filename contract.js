@@ -1,5 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { load, JSON_SCHEMA } from 'js-yaml';
 import SwaggerParser from '@apidevtools/swagger-parser';
 
@@ -67,27 +66,4 @@ export async function validateContract(text) {
     throw new SaveError(422, 'Invalid OpenAPI document');
   }
 
-}
-
-export async function saveContract(file, text, expected) {
-  await validateContract(text);
-  // GUI and stdio servers run in separate processes. Serialize compare-and-replace.
-  const lock = file + '.lock';
-  const temp = file + '.' + randomUUID();
-  try {
-    await writeFile(lock, String(process.pid), { flag: 'wx' });
-  } catch (error) {
-    if (error.code === 'EEXIST') throw new SaveError(409, 'Save in progress. Retry later.');
-    throw error;
-  }
-  try {
-    if (revision(await readFile(file, 'utf8')) !== expected) {
-      throw new SaveError(412, 'Revision conflict. Read the file again and reconcile edits.');
-    }
-    await writeFile(temp, text, { flag: 'wx' });
-    await rename(temp, file);
-    return revision(text);
-  } finally {
-    await Promise.all([rm(temp, { force: true }), rm(lock, { force: true })]);
-  }
 }

@@ -10,11 +10,41 @@
   button#save { padding: 7px 12px; background: #aeed87; border: 0; border-radius: 4px; font-weight: bold; margin-right: 12px }
   #swagger-editor { flex: 1; min-height: 0; position: relative }
   .Pane2 { overflow-y: auto }
+  header select, header .action, .workspace button, .workspace input { padding:7px 10px; border:1px solid #bacbd8; border-radius:6px; background:white; color:#20354b; font:600 13px system-ui }
+  header select { max-width:210px }
+  .workspace { border:0; border-radius:14px; padding:24px; color:#20354b; font:14px system-ui; width:min(440px,85vw) }
+  .workspace::backdrop { background:#0a1c30a8 }
+  .workspace h2 { margin-top:0; overflow-wrap:anywhere }
+  .workspace label, #versions { display:grid; gap:8px; margin:16px 0 }
+  .workspace .primary { background:#126355; color:white }
+  .workspace button:disabled { opacity:.5 }
+  .workspace a { color:#165e94 }
 </style>
 <link rel="stylesheet" href="/designer.css">
 <script type="importmap">{"imports":{"yaml":"/yaml/index.js"}}</script>
 <link rel="stylesheet" href="/forms.css">
-<header><strong>API Workspace</strong><button id="visual" disabled>Moduli API</button><button id="design" disabled>Struttura API</button><button id="save" disabled>Salva openapi.yaml</button><output role="status">Caricamento…</output></header>
+<header><strong>Definizione API</strong>
+<select id="apiFile" aria-label="API selezionata"></select>
+<button class="action" id="newApi">Nuova API</button><button id="visual" disabled>Moduli API</button><button id="design" disabled>Struttura API</button><button id="save" disabled>Salva openapi.yaml</button><button class="action" id="publication">Pubblicazione</button><output role="status">Caricamento…</output></header>
+<dialog class="workspace" id="createApi">
+  <form id="creation">
+    <h2>Nuova bozza</h2>
+    <p>Inizia con OpenAPI 3.1 oppure importa una specifica YAML.</p>
+    <label>Importa YAML (facoltativo)<input id="importFile" type="file" accept=".yaml,.yml"></label>
+    <label>Nome file<input id="filename" required pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]{0,119}\.ya?ml" placeholder="catalogo.yaml"></label>
+    <p role="alert" id="createError"></p>
+    <button class="primary" id="createDraft">Crea bozza</button>
+    <button type="button" onclick="this.closest('dialog').close()">Annulla</button>
+  </form>
+</dialog>
+<dialog class="workspace" id="releases">
+  <h2>Pubblicazione · <span id="releaseName"></span></h2>
+  <p>Pubblica la bozza salvata come versione immutabile con un URL locale in sola lettura.</p>
+  <button class="primary" id="publish">Pubblica versione</button>
+  <button onclick="this.closest('dialog').close()">Torna alla definizione</button>
+  <p id="releaseStatus" role="status"></p>
+  <h3>Versioni pubblicate</h3><div id="versions"></div>
+</dialog>
 <dialog id="forms" aria-label="Moduli API">
   <div class="bar"><strong>Moduli API</strong><button id="closeForms">Annulla</button></div>
   <div class="layout">
@@ -53,17 +83,18 @@
       <p id="feedback" role="alert"></p>
     </section>
   </div>
-  <footer><span>Applica le modifiche, poi salva openapi.yaml.</span><button class="primary" id="apply">Applica all’editor</button></footer>
+  <footer><span>Applica le modifiche, poi salva la bozza.</span><button class="primary" id="apply">Applica all’editor</button></footer>
 </dialog>
 <div id="swagger-editor"></div>
 <script src="/swagger-editor-bundle.js"></script>
 <script src="/swagger-editor-standalone-preset.js"></script>
 <script type="module">
+  import { initWorkspace, draft } from '/workspace-ui.js'
   import { initForms } from '/forms.js'
   import { initDesigner } from '/designer.js'
   const save = document.querySelector('#save')
   const message = document.querySelector('output')
-  const response = await fetch('/openapi.yaml').catch(() => null)
+  const response = await fetch(draft).catch(() => null)
   if (!response?.ok) {
     message.textContent = 'Caricamento fallito. Ricarica la pagina.'
     throw Error('Cannot load openapi.yaml')
@@ -111,12 +142,13 @@
   const forms = initForms(editor, message)
   message.textContent = ''
   save.disabled = false
+  await initWorkspace(() => editor.specSelectors.specStr() !== source, () => revision)
   save.onclick = async () => {
     const body = editor.specSelectors.specStr()
     save.disabled = true
     message.textContent = 'Salvataggio…'
     try {
-      const result = await fetch('/openapi.yaml', {
+      const result = await fetch(draft, {
         method: 'PUT', body,
         headers: { 'If-Match': revision, 'Content-Type': 'text/plain;charset=UTF-8' }
       })
@@ -142,15 +174,15 @@
 
   async function refresh() {
     try {
-      if (save.disabled || designer.open || forms.open || document.hidden) return
+      if (save.disabled || designer.open || forms.open || document.querySelector(".workspace[open]") || document.hidden) return
       const previous = revision
-      const result = await fetch('/openapi.yaml', { headers: { 'If-None-Match': previous } })
+      const result = await fetch(draft, { headers: { 'If-None-Match': previous } })
       if (result.status === 304) return
       if (!result.ok) throw Error()
       const next = result.headers.get('etag')
       if (next === previous) return
       const text = await result.text()
-      if (save.disabled || designer.open || forms.open || previous !== revision) return
+      if (save.disabled || designer.open || forms.open || document.querySelector(".workspace[open]") || previous !== revision) return
       if (editor.specSelectors.specStr() !== source) {
         message.textContent = 'File modificato altrove. Copia le modifiche e ricarica.'
         return

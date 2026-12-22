@@ -5,7 +5,7 @@ import { chromium } from 'playwright';
 import { workspace, revisionClient } from './fixture.js';
 
 test('Swagger Editor previews, saves and exports edits', { timeout: 60000 }, async t => {
-  const { base, file, call } = await workspace(t);
+  const { base, catalog, call } = await workspace(t);
   const yaml = await call('read_openapi');
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -23,7 +23,7 @@ test('Swagger Editor previews, saves and exports edits', { timeout: 60000 }, asy
   await page.getByRole('heading', { name: /Catalog QA/ }).waitFor();
   await page.getByRole('button', { name: 'Salva openapi.yaml' }).click();
   await page.getByText('Salvato su disco').waitFor();
-  const saved = await readFile(file, 'utf8');
+  const saved = catalog.read('openapi.yaml').yaml;
   assert.match(saved, /title: Catalog QA/);
   assert.equal(await call('read_openapi'), saved);
   await page.reload();
@@ -992,4 +992,109 @@ test('path references synchronize with MCP and can be detached', { timeout: 9000
   assert.equal(result['/alias'].summary, 'Local title');
   assert.equal(result['/projects'].summary, 'Shared title');
   assert.equal(result['/alias'].get.operationId, 'listProjectsCopy1');
+});
+
+test('reusable path items synchronize with MCP in OpenAPI 3.1', { timeout: 90000 }, async t => {
+  const { base, client, call } = await workspace(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  page.on('dialog', dialog => dialog.accept());
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const field = name => page.getByLabel(name, { exact: true });
+  const open = async () => {
+    await click('Moduli API');
+    await field('Categoria').selectOption('pathItems');
+  };
+  const save = async () => {
+    await click('Applica all’editor');
+    await page.locator('#forms').waitFor({ state: 'hidden' });
+    await click('Salva openapi.yaml');
+    await page.getByText('Salvato su disco').waitFor();
+  };
+  const path = ['components', 'pathItems', 'Catalog'];
+  const read = async () => (await client.callTool({ name: 'get_entry', arguments: { path } })).structuredContent.value;
+  await page.goto(base);
+  await click('Moduli API');
+  assert.equal(await page.locator('#category option[value="pathItems"]').count(), 0);
+  await page.keyboard.press('Escape');
+  const upgrade = await revisionClient(client);
+  await upgrade('save_openapi', { yaml: (await call('read_openapi')).replace('3.0.3', '3.1.0') });
+  await page.getByText('Aggiornato da disco').waitFor();
+  await open();
+  await field('Nome componente').fill('Catalog');
+  await field('Riepilogo percorso').fill('Shared catalog');
+  await click('Aggiungi metodo');
+  await field('Riepilogo endpoint').fill('Read catalog');
+  await click('Conferma voce');
+  await field('Categoria').selectOption('sharedPaths');
+  await field('Percorso').fill('/catalog');
+  await field('Riferimento percorso').fill('#/components/pathItems/Catalog');
+  await click('Conferma voce');
+  await save();
+  assert.equal((await read()).get.summary, 'Read catalog');
+  const edit = await revisionClient(client);
+  await edit('update_endpoint', { path: '/catalog', method: 'GET', changes: { summary: 'Remote catalog' } });
+  await page.getByText('Aggiornato da disco').waitFor();
+  await open();
+  await click('Catalog');
+  await click('Elimina voce');
+  await page.getByText('Prima scollega i percorsi /catalog').waitFor();
+  await page.locator('#fields summary').filter({ hasText: /^GET$/ }).click();
+  assert.equal(await field('Riepilogo endpoint').inputValue(), 'Remote catalog');
+  await field('Riepilogo percorso').fill('Updated catalog');
+  await click('Conferma voce');
+  await save();
+  assert.equal((await read()).summary, 'Updated catalog');
+  assert.equal((await read()).get.summary, 'Remote catalog');
+  await open();
+  await field('Categoria').selectOption('sharedPaths');
+  await click('/catalog');
+  await click('Crea copia indipendente');
+  await field('Categoria').selectOption('pathItems');
+  await click('Catalog');
+  await click('Elimina voce');
+  await save();
+  assert.doesNotMatch(await call('read_openapi'), /pathItems:/);
+  assert.ok(JSON.parse(await call('list_operations')).some(op => op.path === '/catalog'));
+});
+
+test('create, publish and switch independent drafts with live MCP edits', async t => {
+  const { base, client, call } = await workspace(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  await page.goto(base);
+  await click('Nuova API');
+  const apiFile = 'orders.yaml';
+  await page.getByLabel('Nome file').fill(apiFile);
+  await click('Crea bozza');
+  await page.waitForURL(base + '/?api=orders.yaml');
+  await click('Pubblicazione');
+  await click('Pubblica versione');
+  const url = await page.getByRole('link', { name: /Versione 1/ }).getAttribute('href');
+  const first = await (await fetch(base + url)).text();
+  assert.match(first, /title: orders/);
+  await click('Torna alla definizione');
+  const read = await client.callTool({ name: 'read_openapi', arguments: { apiFile } });
+  const result = await client.callTool({ name: 'edit_entries', arguments: {
+    apiFile, revision: read.structuredContent.revision,
+    edits: [{ action: 'replace', path: ['info', 'title'], value: 'Orders updated' }]
+  } });
+  assert.ok(!result.isError);
+  await page.getByText('Aggiornato da disco').waitFor();
+  await click('Pubblicazione');
+  await click('Pubblica versione');
+  const second = await page.getByRole('link', { name: /Versione 2/ }).getAttribute('href');
+  assert.match(await (await fetch(base + second)).text(), /Orders updated/);
+  assert.equal(await (await fetch(base + url)).text(), first);
+  await click('Torna alla definizione');
+  await page.getByLabel('API selezionata').selectOption('openapi.yaml');
+  await page.waitForURL(base + '/?api=openapi.yaml');
+  assert.match(await call('read_openapi'), /Workspace Catalog/);
+  await click('Pubblicazione');
+  await page.getByText('Nessuna versione pubblicata.').waitFor();
 });

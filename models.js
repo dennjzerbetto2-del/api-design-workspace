@@ -1,4 +1,4 @@
-import { target, lookup, sharedRoutes } from './path-refs.js';
+import { referencesTo, target, lookup, sharedRoutes } from './path-refs.js';
 export const methods = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace'];
 export const categories = {
   paths: 'Endpoint', schemas: 'Schemi', parameters: 'Parametri', responses: 'Risposte',
@@ -10,6 +10,7 @@ export function template(type, operationId = '') {
   const schema = { type: 'string' };
   const responses = { '200': { description: 'OK' } };
   return {
+    pathItems: {},
     paths: { summary: '', responses },
     schemas: { type: 'object', properties: { id: schema } },
     parameters: { name: 'limit', in: 'query', required: false, schema: { type: 'integer' } },
@@ -38,9 +39,20 @@ export function records(doc, category) {
   });
 }
 
+export function supportsPathItems(doc) {
+  return /^3\.1\.\d+$/.test(doc.get('openapi'));
+}
+
 export function stage(doc, previous, next, value) {
   const copy = doc.clone();
   const api = doc.toJS();
+  if (next?.[1] === 'pathItems' && !supportsPathItems(doc)) {
+    throw Error('I percorsi riutilizzabili richiedono OpenAPI 3.1.');
+  }
+  if (previous?.[1] === 'pathItems' && previous[2] !== next?.[2]) {
+    const routes = referencesTo(api, previous);
+    if (routes.length) throw Error('Prima scollega i percorsi ' + routes.join(', '));
+  }
   function resolved(path) {
     if (path?.[0] !== 'paths' || !api.paths?.[path[1]]) return path;
     return [...target(api, path[1]).keys, path[2]];
@@ -55,6 +67,7 @@ export function stage(doc, previous, next, value) {
     const cleanup = parent[0] === 'components' && parent.length === 2 ||
       parent[0] === 'paths' && parent[1].startsWith('/') && sharedRoutes(api, parent).length === 1;
     if (cleanup && !copy.getIn(parent).items.length) copy.deleteIn(parent);
+    if (cleanup && parent[0] === 'components' && !copy.get('components').items.length) copy.delete('components');
   }
   if (next) copy.setIn(next, copy.createNode(value));
   return copy;
