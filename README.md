@@ -72,6 +72,31 @@ Se omesso, il nome predefinito è `openapi.yaml`. Ogni chiamata rilegge la bozza
 locali fino al salvataggio. Il server MCP non richiede riavvio. Usa un singolo documento con percorsi
 definiti direttamente in paths o tramite riferimenti locali. I riferimenti esterni non vengono risolti.
 
+### Catalogo e pubblicazioni via MCP
+
+Riavvia il processo MCP dopo l’aggiornamento per caricare gli strumenti.
+Creazione, importazione e pubblicazione richiedono un nome esplicito.
+
+| Strumento | Argomenti | Risultato |
+| --- | --- | --- |
+| `create_api` | `apiFile`, facoltativi `title` e `version` | Bozza OpenAPI 3.1 vuota con titolo predefinito dal nome del file e `info.version` pari a `1.0.0` |
+| `import_api` | `apiFile`, `yaml` | Nuova bozza dal testo YAML completo, fino a 1 MiB |
+| `publish_api` | `apiFile`, `revision` | Numero progressivo della versione immutabile, data UTC e URL locale |
+| `list_versions` | `apiFile` | `structuredContent.versions` dalla pubblicazione più recente |
+| `read_version` | `apiFile`, `version` intero positivo | YAML pubblicato in `content[0].text` |
+
+Per esempio, chiama `create_api` con `{"apiFile":"ordini.yaml","title":"Ordini"}`.
+Creazione e importazione restituiscono `structuredContent.apiFile` e
+`structuredContent.revision`. Nessuna delle due sovrascrive una bozza.
+Dopo le modifiche leggi la bozza con `read_openapi` e usa il nome e la revisione
+corrente per `publish_api`. Una revisione superata o già pubblicata viene rifiutata.
+Per rileggere la prima pubblicazione usa `read_version` con
+`{"apiFile":"ordini.yaml","version":1}`. Il numero è indipendente da `info.version`.
+
+MCP accede direttamente a SQLite anche a GUI spenta. Gli URL richiedono
+`npm start` sulla porta 8080. Nella scheda visibile la GUI aggiorna il
+selettore delle API o la cronologia aperta ogni due secondi.
+
 ## Test nel browser
 
 GitHub Actions esegue i test HTTP/MCP e Chromium sulle PR e sui push a main.

@@ -11,9 +11,15 @@ export async function initWorkspace(isDirty, getRevision) {
   const releases = byId('releases');
   const publish = byId('publish');
   const feedback = byId('releaseStatus');
-  const names = await (await fetch('/apis')).json();
-  for (const name of names) selector.add(new Option(name, name));
-  selector.value = selected;
+  async function refreshNames() {
+    const response = await fetch('/apis');
+    if (!response.ok) throw Error();
+    const names = await response.json();
+    if (names.length === selector.length && names.every((name, i) => selector.options[i].value === name)) return;
+    selector.replaceChildren(...names.map(name => new Option(name, name)));
+    selector.value = selected;
+  }
+  await refreshNames();
   byId('save').textContent = 'Salva ' + selected;
   function canLeave() {
     return !byId('save').disabled && (!isDirty() || confirm('Scartare le modifiche non salvate?'));
@@ -48,12 +54,16 @@ export async function initWorkspace(isDirty, getRevision) {
     finally { submit.disabled = false; }
   };
 
+  let historyRequest = 0;
   async function history() {
+    const request = ++historyRequest;
     const list = byId('versions');
-    list.replaceChildren();
     const response = await fetch(api + '/releases');
     if (!response.ok) throw Error();
     const rows = await response.json();
+    if (request !== historyRequest) return;
+    if (list.childElementCount === rows.length && list.textContent) return;
+    list.replaceChildren();
     if (!rows.length) list.textContent = 'Nessuna versione pubblicata.';
     for (const row of rows) {
       const link = document.createElement('a');
@@ -86,4 +96,13 @@ export async function initWorkspace(isDirty, getRevision) {
       await history();
     } catch { feedback.textContent = 'Verifica la cronologia prima di riprovare.'; }
   };
+
+  // Keep the catalog current without touching the editor or interrupting a draft.
+  async function refreshCatalog() {
+    try {
+      if (!document.hidden) await (releases.open ? history() : refreshNames());
+    } catch { /* Retry on the next tick without discarding the last visible data. */ }
+    finally { setTimeout(refreshCatalog, 2000); }
+  }
+  setTimeout(refreshCatalog, 2000);
 }
