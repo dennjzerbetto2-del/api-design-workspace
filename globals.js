@@ -102,6 +102,7 @@ export function globalForm(container, section, api, advanced, dirty, tagChoices)
 
   if (info || section === 'externalDocs') {
     return details(container, source ?? {}, info ? [
+      ...(api.openapi?.startsWith('3.1.') ? [['summary', 'Riepilogo API']] : []),
       ['title', 'Titolo API', true], ['version', 'Versione API', true],
       ['description', 'Descrizione'], ['termsOfService', 'Termini di servizio']
     ] : [['url', 'URL documentazione', true], ['description', 'Descrizione']]);

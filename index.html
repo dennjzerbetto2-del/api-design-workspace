@@ -19,6 +19,19 @@
   .workspace .primary { background:#126355; color:white }
   .workspace button:disabled { opacity:.5 }
   .workspace a { color:#165e94 }
+  .split31 { display:grid; grid-template-columns: minmax(0, 42%) minmax(0, 58%) }
+  .split31 > section { overflow:auto; border-left:1px solid #c9d6df }
+  #validation31 { margin:0; padding:12px; background:#edf6f5; color:#134a49; white-space:pre-wrap; overflow-wrap:anywhere }
+  #releases { width:min(820px,90vw); max-height:84vh; overflow:auto }
+  #report { overflow-wrap:anywhere }
+  #report li { margin:7px 0 }
+  #report .risk { color:#983500; background:#fff3e7 }
+  #report .relation { display:grid; grid-template-columns: minmax(0,1.3fr) auto minmax(0,1fr); align-items:center; gap:10px; color:#146553 }
+  #report .relation span { padding:8px; background:#edf6f5; border-radius:6px; font:13px monospace }
+  #report .relation span:nth-child(2) { font:20px system-ui; background:none }
+  #report summary { cursor:pointer; padding:8px 0; font-weight:600 }
+  #versions div { display:flex; gap:20px; flex-wrap:wrap }
+  @media(max-width:740px){ .split31 { grid-template-columns:100%; grid-template-rows:45% 55% } }
 </style>
 <link rel="stylesheet" href="/designer.css">
 <script type="importmap">{"imports":{"yaml":"/yaml/index.js"}}</script>
@@ -43,6 +56,9 @@
   <button class="primary" id="publish">Pubblica versione</button>
   <button onclick="this.closest('dialog').close()">Torna alla definizione</button>
   <p id="releaseStatus" role="status"></p>
+  <h3>Qualità e compatibilità</h3>
+  <label>Confronta la bozza con<select id="baseline"></select></label>
+  <div id="report" aria-live="polite"></div>
   <h3>Versioni pubblicate</h3><div id="versions"></div>
 </dialog>
 <dialog id="forms" aria-label="Moduli API">
@@ -89,6 +105,8 @@
 <script src="/swagger-editor-bundle.js"></script>
 <script src="/swagger-editor-standalone-preset.js"></script>
 <script type="module">
+  import { parse } from 'yaml'
+  import { editor31 } from '/preview.js'
   import { initWorkspace, draft } from '/workspace-ui.js'
   import { initForms } from '/forms.js'
   import { initDesigner } from '/designer.js'
@@ -128,8 +146,40 @@
     }
   }
 
-  const editor = SwaggerEditorBundle({
-    plugins: [refreshOperationReferences],
+  const modern = text => String(parse(text)?.openapi).startsWith('3.1.')
+  let use31 = modern(source)
+  // File > Import file normally updates Swagger Editor's 3.0-only validator in place.
+  function versionedImport() {
+    return {
+      wrapComponents: {
+        ImportFileMenuItem: (Original, { React }) => props => React.createElement(Original, {
+          ...props,
+          onDocumentLoad: async text => {
+            let is31
+            try { is31 = modern(text) } catch { is31 = false }
+            if (!is31) return props.onDocumentLoad(text)
+            if (save.disabled || use31) return
+            if (active.specSelectors.specStr() !== source && !confirm('Sostituire le modifiche non salvate con il file importato?')) return
+            save.disabled = true
+            const oldRoot = document.getElementById('swagger-editor')
+            const nextRoot = document.createElement('div')
+            nextRoot.id = oldRoot.id
+            oldRoot.replaceWith(nextRoot)
+            try {
+              active = await editor31(text)
+              use31 = true
+              message.textContent = 'File importato · Modifiche da salvare nella bozza corrente'
+            } catch {
+              nextRoot.replaceWith(oldRoot)
+              message.textContent = 'Impossibile aprire l’editor OpenAPI 3.1.'
+            } finally { save.disabled = false }
+          }
+        })
+      }
+    }
+  }
+  let active = use31 ? await editor31(source) : SwaggerEditorBundle({
+    plugins: [refreshOperationReferences, versionedImport],
     dom_id: '#swagger-editor',
     layout: 'StandaloneLayout',
     presets: [SwaggerEditorStandalonePreset],
@@ -137,12 +187,18 @@
     validatorUrl: null,
     queryConfigEnabled: false
   })
-  editor.specActions.updateSpec(source)
+  // Forms, designer, saving and MCP refresh must always address the active editor.
+  const editor = {
+    get specActions() { return active.specActions },
+    get specSelectors() { return active.specSelectors }
+  }
+  if (!use31) editor.specActions.updateSpec(source)
   const designer = initDesigner(editor, message)
   const forms = initForms(editor, message)
-  message.textContent = ''
+  message.textContent = sessionStorage.getItem('refreshed') === draft ? 'Aggiornato da disco' : ''
+  sessionStorage.removeItem('refreshed')
   save.disabled = false
-  await initWorkspace(() => editor.specSelectors.specStr() !== source, () => revision)
+  await initWorkspace(() => editor.specSelectors.specStr() !== source, () => revision, () => editor.specSelectors.specStr())
   save.onclick = async () => {
     const body = editor.specSelectors.specStr()
     save.disabled = true
@@ -153,6 +209,7 @@
         headers: { 'If-Match': revision, 'Content-Type': 'text/plain;charset=UTF-8' }
       })
       if (result.ok) {
+        if (modern(body) !== use31 && body === editor.specSelectors.specStr()) location.reload()
         source = body
         revision = result.headers.get('etag')
         message.textContent = body === editor.specSelectors.specStr()
@@ -185,6 +242,11 @@
       if (save.disabled || designer.open || forms.open || document.querySelector(".workspace[open]") || previous !== revision) return
       if (editor.specSelectors.specStr() !== source) {
         message.textContent = 'File modificato altrove. Copia le modifiche e ricarica.'
+        return
+      }
+      if (modern(text) !== use31) {
+        sessionStorage.setItem('refreshed', draft)
+        location.reload()
         return
       }
       editor.specActions.updateSpec(text)

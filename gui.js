@@ -1,3 +1,4 @@
+import { Worker } from 'node:worker_threads';
 import express from 'express';
 import { Catalog, defaultApi } from './catalog.js';
 import { validateContract, SaveError } from './contract.js';
@@ -40,6 +41,26 @@ export function createApp(catalog = new Catalog()) {
     res.set('X-Content-Type-Options', 'nosniff').type('text/plain')
       .send(catalog.release(req.params.name, req.params.version));
   });
+  app.get('/docs/:name/:version', (req, res) => {
+    catalog.release(req.params.name, req.params.version);
+    res.sendFile(import.meta.dirname + '/docs.html');
+  });
+  app.post('/apis/:name/review', plain, async (req, res) => {
+    if (!req.is('text/plain')) return res.sendStatus(415);
+    await validateContract(req.body);
+    const previous = req.query.version ? catalog.release(req.params.name, req.query.version) : null;
+    // Keep user-defined schema patterns and compilation off the HTTP event loop.
+    const worker = new Worker(new URL('./review-worker.js', import.meta.url), {
+      execArgv: [], workerData: { text: req.body, previous }, resourceLimits: { maxOldGenerationSizeMb: 128 }
+    });
+    const timer = setTimeout(() => worker.terminate(), 5000);
+    worker.once('message', data => res.json(data));
+    worker.once('error', () => res.sendStatus(422));
+    worker.once('exit', () => {
+      clearTimeout(timer);
+      if (!res.headersSent) res.sendStatus(503);
+    });
+  });
   app.post('/validate', plain, async (req, res) => {
     if (!req.is('text/plain')) return res.sendStatus(415);
     await validateContract(req.body);
@@ -51,7 +72,9 @@ export function createApp(catalog = new Catalog()) {
   });
 
   app.use('/yaml', express.static(import.meta.dirname + '/node_modules/yaml/browser'));
-  for (const asset of ['workspace-ui.js', 'path-refs.js', 'operation.js', 'globals.js', 'forms.js', 'models.js', 'forms.css', 'designer.js', 'designer.css', 'sections.js']) {
+  app.use('/ui', express.static(import.meta.dirname + '/node_modules/swagger-ui-dist'));
+  app.use('/ace', express.static(import.meta.dirname + '/node_modules/ace-builds/src-min-noconflict'));
+  for (const asset of ['preview.js', 'schema-form.js', 'workspace-ui.js', 'path-refs.js', 'operation.js', 'globals.js', 'forms.js', 'models.js', 'forms.css', 'designer.js', 'designer.css', 'sections.js']) {
     app.get('/' + asset, (_, res) => res.sendFile(import.meta.dirname + '/' + asset));
   }
   app.get('/', (_, res) => res.sendFile(import.meta.dirname + '/index.html'));

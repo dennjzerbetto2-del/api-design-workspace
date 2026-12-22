@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="it">
+<meta charset="utf-8">
+<title>Documentazione API</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script type="importmap">{"imports":{"yaml":"/yaml/index.js"}}</script>
+<nav style="font:16px system-ui;padding:16px"><a id="download">Specifica YAML</a></nav>
+<div id="documentation">Caricamento…</div>
+<script type="module">
+  import { parse } from 'yaml'
+  import { renderPreview } from '/preview.js'
+  const root = document.querySelector('#documentation')
+  const url = location.pathname.replace('/docs/', '/published/') + '.yaml'
+  document.querySelector('#download').href = url
+  try {
+    const response = await fetch(url)
+    if (!response.ok) throw Error()
+    const spec = parse(await response.text())
+    document.title = spec.info.title
+    await renderPreview(root, spec)
+  } catch { root.textContent = 'Documentazione non disponibile.' }
+</script>
+</html>

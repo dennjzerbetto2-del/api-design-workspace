@@ -37,6 +37,28 @@ in **Percorsi condivisi** usando `#/components/pathItems/Catalog`.
 Per eliminarla o rinominarla scollega prima i riferimenti. Applica le
 modifiche e salva la bozza. La categoria è nascosta nei documenti 3.0.
 
+### Editor OpenAPI 3.1 e JSON Schema
+
+I documenti 3.1 usano Ace per lo YAML, Swagger UI 5 per l'anteprima e
+lo stesso controllo strutturale del backend usato dal salvataggio e da MCP.
+Se la bozza non supera la verifica, l'anteprima si interrompe fino alla
+correzione. Per OpenAPI 3.0 rimane Swagger Editor. Quando cambia la versione
+del formato tra 3.0 e 3.1 la pagina ricarica l'editor dopo il salvataggio
+o alla sincronizzazione di una scheda senza modifiche locali.
+
+Da Swagger Editor, **File → Import file** carica il documento nella bozza
+corrente. Se il file usa OpenAPI 3.1 la pagina passa subito all'editor 3.1.
+Il database cambia solo premendo **Salva**. Per conservare la bozza corrente
+e registrare il file come API separata usa **Nuova API → Importa YAML**.
+
+In **Moduli API → Informazioni API** modifica il riepilogo. In **Schemi** o
+negli schemi locali degli endpoint trovi tipi multipli (incluso null),
+vincoli, riferimenti, proprietà annidate e obbligatorie, elementi degli array,
+costanti, enumerazioni, esempi multipli ed estensioni x-examples.
+Le sezioni facoltative si attivano con la relativa casella. In **Altri campi
+JSON Schema** puoi modificare anche parole chiave e altre estensioni con
+i controlli per oggetti, liste e valori tipizzati.
+
 ### Pubblicazione
 
 Apri **Pubblicazione** e scegli **Pubblica versione** per fissare una copia
@@ -46,6 +68,28 @@ La cronologia offre URL locali in sola lettura, per esempio
 `http://127.0.0.1:8080/published/ordini.yaml/1.yaml`. Le versioni restano
 immutate dopo i salvataggi successivi. Per consultarle il server locale
 deve essere attivo. La POC è destinata all'uso locale senza autenticazione.
+
+### Controlli prima della pubblicazione
+
+La finestra **Pubblicazione** analizza il testo corrente e confronta la bozza
+con la versione selezionata. Il confronto ignora ordine delle chiavi e
+formattazione YAML. Evidenzia possibili incompatibilità come rimozioni di
+operazioni, risposte o proprietà, nuovi obblighi e modifiche ai vincoli.
+I valori lunghi vengono abbreviati nel confronto. Gli avvisi sono indicativi,
+non garantiscono la compatibilità di tutti i client e non bloccano da soli
+la pubblicazione. Le regole di validazione del backend restano vincolanti.
+
+Il report mostra le relazioni tramite riferimenti e controlla con Ajv gli
+esempi disponibili localmente, compresi quelli dei media type e i valori
+delle mappe x-examples. Assume JSON Schema 2020-12 per OpenAPI 3.1.
+Dialetti personalizzati, riferimenti esterni e formati applicativi possono
+richiedere controlli manuali. Gli esempi non vengono inviati ai server
+dichiarati. Per evitare blocchi, l'analisi viene interrotta dopo 5 secondi.
+
+Ogni versione ha anche un collegamento **Documentazione** per consultare
+la specifica con filtro e navigazione, ad esempio
+`http://127.0.0.1:8080/docs/ordini.yaml/1`. I comandi per inviare richieste
+alle API sono disattivati nella documentazione e nell'anteprima 3.1.
 
 ## Client MCP
 
