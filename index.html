@@ -24,6 +24,10 @@
   .workspace h2 { margin-top:0; overflow-wrap:anywhere }
   .workspace label, #versions { display:grid; gap:8px; margin:16px 0 }
   .workspace .primary { background:#126355; color:white }
+  #spaceDialog select { padding:8px; max-width:100%; min-width:0 }
+  #spaceDialog hr { border:0; border-top:1px solid #ccd7df; margin:22px 0 }
+  .spaceActions { display:flex; flex-wrap:wrap; gap:8px }
+  #removeSpace:enabled { color:#a32d20 }
   .workspace button:disabled { opacity:.5 }
   .workspace a { color:#165e94 }
   #menu31 { grid-column:1 / -1; position:relative; z-index:20 }
@@ -49,6 +53,7 @@
   <strong>Repository API</strong>
   <label>Namespace <select id="namespace"></select></label>
   <select id="apiFile" aria-label="API selezionata"></select>
+  <button class="action" id="manageSpaces">Gestione namespace</button>
   <button class="action" id="newApi">Nuova API</button>
 </nav>
 <nav aria-label="Bozza">
@@ -59,6 +64,25 @@
 </nav>
 <output role="status">Caricamento…</output>
 </header>
+<dialog class="workspace" id="spaceDialog" aria-labelledby="spaceTitle">
+  <h2 id="spaceTitle">Gestione namespace</h2>
+  <label>Namespace da gestire<select id="managedSpace"></select></label>
+  <label>Nome namespace<input id="spaceName" maxlength="64" placeholder="Provisioning"></label>
+  <label>Descrizione namespace<input id="spaceDescription" maxlength="500"></label>
+  <div class="spaceActions">
+    <button class="primary" id="addSpace">Crea namespace</button>
+    <button id="renameSpace">Rinomina</button>
+    <button id="describeSpace">Salva descrizione</button>
+    <button id="removeSpace">Elimina namespace vuoto</button>
+  </div>
+  <hr>
+  <h3>Sposta API</h3>
+  <label>API da spostare<select id="moveFile"></select></label>
+  <label>Nuova destinazione<select id="moveTarget"></select></label>
+  <button id="moveApi">Sposta API</button>
+  <p role="status" id="spaceStatus"></p>
+  <button onclick="this.closest('dialog').close()">Chiudi</button>
+</dialog>
 <dialog class="workspace" id="createApi">
   <form id="creation">
     <h2>Nuova bozza</h2>
@@ -223,7 +247,7 @@
   message.textContent = sessionStorage.getItem('refreshed') === draft ? 'Aggiornato da disco' : ''
   sessionStorage.removeItem('refreshed')
   save.disabled = false
-  await initWorkspace(() => editor.specSelectors.specStr() !== source, () => revision, () => editor.specSelectors.specStr())
+  await initWorkspace(response.headers.get("X-Api-Id"), () => editor.specSelectors.specStr() !== source, () => revision, () => editor.specSelectors.specStr())
   save.onclick = async () => {
     const body = editor.specSelectors.specStr()
     save.disabled = true
@@ -261,6 +285,7 @@
       const result = await fetch(draft, { headers: { 'If-None-Match': previous } })
       if (result.status === 304) return
       if (!result.ok) throw Error()
+      if (result.headers.get('X-Api-Id') !== response.headers.get('X-Api-Id')) return
       const next = result.headers.get('etag')
       if (next === previous) return
       const text = await result.text()

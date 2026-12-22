@@ -2,13 +2,13 @@ import { target as pathTarget, lookup, sharedRoutes } from './path-refs.js';
 import { locate, change } from './sections.js';
 import { parseDocument, isMap, stringify } from 'yaml';
 import { z } from 'zod';
-import { Catalog, filename, defaultApi } from './catalog.js';
+import { Catalog, filename, namespacePattern } from './catalog.js';
 import { validateContract } from './contract.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 
 const catalog = new Catalog();
-const apiFile = z.string().regex(filename).optional().default(defaultApi).describe('Draft filename from list_apis, default openapi.yaml');
+const apiFile = z.string().regex(filename).optional().default(() => catalog.defaultPath()).describe('Draft filename from list_apis, default openapi.yaml');
 const server = new McpServer({ name: 'api-design-workspace', version: '0.1.0' });
 
 function tool(name, description, run) {
@@ -27,6 +27,26 @@ const writeNew = { readOnlyHint: false, destructiveHint: false, openWorldHint: f
 function jsonResult(value) {
   return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value };
 }
+
+const space = z.string().regex(namespacePattern);
+const description = z.string().max(500);
+server.registerTool('list_namespaces', {
+  description: 'List named namespaces including empty ones, descriptions and API counts.',
+  annotations: { readOnlyHint: true }
+}, async () => jsonResult({ namespaces: catalog.namespaces() }));
+
+function namespaceTool(action, label, inputSchema) {
+  server.registerTool(action, {
+    description: label, inputSchema, annotations: { ...writeNew, destructiveHint: action !== 'create_namespace' }
+  }, async args => jsonResult(catalog.manage(action, args)));
+}
+namespaceTool('create_namespace', 'Create an empty namespace.', { name: space, description: description.optional() });
+namespaceTool('update_namespace', 'Set the namespace description.', { name: space, description });
+namespaceTool('rename_namespace', 'Rename a namespace and update its API paths.', { name: space, newName: space });
+namespaceTool('delete_namespace', 'Remove an empty namespace.', { name: space });
+namespaceTool('move_api', 'Move a draft and its history, retaining published URLs.', {
+  apiFile: namedApi, destination: z.union([space, z.literal('')]).describe('Existing namespace or empty string for root')
+});
 
 async function newDraft(apiFile, yaml) {
   const tag = await catalog.create(apiFile, yaml);
@@ -52,7 +72,7 @@ server.registerTool('import_api', {
 
 function publication(apiFile, row) {
   return { apiFile, version: row.version, created: row.created.replace(' ', 'T') + 'Z',
-    url: 'http://127.0.0.1:8080/published/' + encodeURIComponent(apiFile) + '/' + row.version + '.yaml' };
+    url: 'http://127.0.0.1:8080/published/' + encodeURIComponent(row.id) + '/' + row.version + '.yaml' };
 }
 
 server.registerTool('publish_api', {

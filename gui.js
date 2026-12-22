@@ -1,6 +1,6 @@
 import { Worker } from 'node:worker_threads';
 import express from 'express';
-import { Catalog, defaultApi } from './catalog.js';
+import { Catalog } from './catalog.js';
 import { validateContract, SaveError } from './contract.js';
 
 export function createApp(catalog = new Catalog()) {
@@ -12,6 +12,13 @@ export function createApp(catalog = new Catalog()) {
     next();
   });
   const plain = express.text({ limit: '1mb' });
+  app.get('/repository', (_, res) => res.set('Cache-Control', 'no-store').json({
+    entries: catalog.entries(), namespaces: catalog.namespaces()
+  }));
+  app.post('/repository/:action', express.json({ limit: '4kb' }), (req, res) => {
+    if (!req.body || typeof req.body !== 'object') return res.sendStatus(400);
+    res.json(catalog.manage(req.params.action, req.body));
+  });
   app.get('/apis', (_, res) => res.set('Cache-Control', 'no-store').json(catalog.list()));
   app.post('/apis/:name', plain, async (req, res) => {
     if (!req.is('text/plain')) return res.sendStatus(415);
@@ -20,13 +27,13 @@ export function createApp(catalog = new Catalog()) {
   });
   const drafts = ['/openapi.yaml', '/apis/:name/draft'];
   app.get(drafts, (req, res) => {
-    const { yaml, tag } = catalog.read(req.params.name ?? defaultApi);
-    res.set('Cache-Control', 'no-store').set('ETag', tag).type('text/plain').send(yaml);
+    const { yaml, tag, id } = catalog.read(req.params.name ?? catalog.defaultPath());
+    res.set('X-Api-Id', id).set('Cache-Control', 'no-store').set('ETag', tag).type('text/plain').send(yaml);
   });
   app.put(drafts, plain, async (req, res) => {
     if (!req.is('text/plain')) return res.sendStatus(415);
     if (!req.get('if-match')) return res.sendStatus(428);
-    const tag = await catalog.save(req.params.name ?? defaultApi, req.body, req.get('if-match'));
+    const tag = await catalog.save(req.params.name ?? catalog.defaultPath(), req.body, req.get('if-match'));
     res.set('ETag', tag).status(204).end();
   });
   app.get('/apis/:name/releases', (req, res) => {
@@ -39,10 +46,10 @@ export function createApp(catalog = new Catalog()) {
   });
   app.get('/published/:name/:version.yaml', (req, res) => {
     res.set('X-Content-Type-Options', 'nosniff').type('text/plain')
-      .send(catalog.release(req.params.name, req.params.version));
+      .send(catalog.published(req.params.name, req.params.version));
   });
   app.get('/docs/:name/:version', (req, res) => {
-    catalog.release(req.params.name, req.params.version);
+    catalog.published(req.params.name, req.params.version);
     res.sendFile(import.meta.dirname + '/docs.html');
   });
   app.post('/apis/:name/review', plain, async (req, res) => {
@@ -77,7 +84,11 @@ export function createApp(catalog = new Catalog()) {
   for (const asset of ['preview.js', 'schema-form.js', 'workspace-ui.js', 'path-refs.js', 'operation.js', 'globals.js', 'forms.js', 'models.js', 'forms.css', 'designer.js', 'designer.css', 'sections.js']) {
     app.get('/' + asset, (_, res) => res.sendFile(import.meta.dirname + '/' + asset));
   }
-  app.get('/', (_, res) => res.sendFile(import.meta.dirname + '/index.html'));
+  app.get('/', (req, res) => {
+    const path = catalog.defaultPath();
+    if (!req.query.api && path !== 'openapi.yaml') return res.redirect('/?api=' + encodeURIComponent(path));
+    res.sendFile(import.meta.dirname + '/index.html');
+  });
   app.use(express.static(import.meta.dirname + '/node_modules/swagger-editor-dist'));
   return app;
 }

@@ -1,4 +1,8 @@
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { Catalog } from './catalog.js';
 import assert from 'node:assert/strict';
 import { workspace, revisionClient } from './fixture.js';
 
@@ -492,4 +496,69 @@ test('MCP creates, imports and publishes only the requested revision', async t =
   assert.equal((await invoke('read_version', { apiFile: imported.apiFile, version: 1 })).content[0].text, yaml);
   assert.ok((await invoke('read_version', { version: 1 })).isError);
   assert.equal((await result('publish_api', created)).version, 1);
+});
+
+test('namespace lifecycle preserves immutable URLs and isolates reused paths', async t => {
+  const { base, client, catalog } = await workspace(t);
+  const run = async (name, args = {}, reject = false) => {
+    const result = await client.callTool({ name, arguments: args });
+    assert.equal(!!result.isError, reject, result.content[0].text);
+    return result.structuredContent;
+  };
+  const name = 'Ops_A';
+  await run('create_namespace', { name });
+  await run('create_namespace', { name }, true);
+  await run('create_namespace', { name: '../' }, true);
+  await run('update_namespace', { name, description: 'First' });
+  assert.deepEqual((await run('list_namespaces')).namespaces, [{ name, description: 'First', count: 0 }]);
+  const original = await run('create_api', { apiFile: 'Ops_A/x.yaml', title: 'Original' });
+  const first = await run('publish_api', original);
+  const path = new URL(first.url).pathname;
+  await run('delete_namespace', { name }, true);
+  await run('create_api', { apiFile: 'Shop/x.yaml' });
+  await run('rename_namespace', { name, newName: 'Shop' }, true);
+  await run('move_api', { apiFile: original.apiFile, destination: 'Shop' }, true);
+  await run('move_api', { apiFile: original.apiFile, destination: 'Missing' }, true);
+  await run('rename_namespace', { name, newName: 'Orders' });
+  const moved = await run('move_api', { apiFile: 'Orders/x.yaml', destination: '' });
+  await run('delete_namespace', { name: 'Orders' });
+  const replacement = await run('create_api', { apiFile: original.apiFile, title: 'Replacement' });
+  const second = await run('publish_api', replacement);
+  assert.notEqual(first.url, second.url);
+  assert.match(await (await fetch(base + path)).text(), /Original/);
+  assert.match(await (await fetch(base + new URL(second.url).pathname)).text(), /Replacement/);
+  assert.equal((await fetch(base + path.replace('/published/', '/docs/').slice(0, -5))).status, 200);
+  assert.equal((await run('list_versions', { apiFile: moved.apiFile })).versions[0].url, first.url);
+  await run('publish_api', moved, true);
+  const tag = await catalog.save(moved.apiFile, catalog.read(moved.apiFile).yaml.replace('Original', 'Updated'), '"' + moved.revision + '"');
+  assert.equal((await run('publish_api', { apiFile: moved.apiFile, revision: tag.slice(1,-1) })).version, 2);
+  assert.match(await (await fetch(base + path)).text(), /Original/);
+});
+
+test('legacy SQLite paths migrate once and retain releases after restart', t => {
+  const dir = mkdtempSync(tmpdir() + '/catalog-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = dir + '/legacy.sqlite';
+  const db = new DatabaseSync(file);
+  db.exec(`CREATE TABLE drafts(name TEXT PRIMARY KEY, yaml TEXT NOT NULL, tag TEXT NOT NULL);
+    CREATE TABLE releases(name TEXT REFERENCES drafts(name), version INTEGER NOT NULL,
+      yaml TEXT NOT NULL, tag TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY(name,version), UNIQUE(name,tag));
+    INSERT INTO drafts VALUES ('openapi.yaml','default','"a"'),('Ops/x.yaml','current','"b"');
+    INSERT INTO releases(name,version,yaml,tag) VALUES ('Ops/x.yaml',1,'snapshot','"c"')`);
+  db.close();
+  const first = new Catalog(file);
+  assert.equal(first.namespaces()[0].name, 'Ops');
+  first.manage('rename_namespace', { name: 'Ops', newName: 'New' });
+  first.manage('move_api', { apiFile: 'openapi.yaml', destination: 'New' });
+  first.manage('create_namespace', { name: 'Empty', description: 'Kept' });
+  first.db.close();
+  const next = new Catalog(file);
+  t.after(() => next.db.close());
+  assert.deepEqual(next.list(), ['New/openapi.yaml', 'New/x.yaml']);
+  assert.equal(next.defaultPath(), 'New/openapi.yaml');
+  assert.equal(next.namespaces()[0].description, 'Kept');
+  assert.equal(next.published('Ops/x.yaml', 1), 'snapshot');
+  assert.equal(next.release('New/x.yaml', 1), 'snapshot');
+  assert.equal(next.read('New/x.yaml').yaml, 'current');
 });

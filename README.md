@@ -25,10 +25,34 @@ namespace si apre il primo file in ordine alfabetico. Le bozze preesistenti
 restano in **Generale (senza namespace)** e conservano gli URL pubblicati.
 
 In **Nuova API** scegli una destinazione esistente o scrivi un nome nuovo.
-Il namespace nasce con la prima bozza. Lascia vuoto il campo per Generale.
+Se manca, il namespace viene creato insieme alla bozza. Lascia vuoto il campo per Generale.
 Sono ammessi da 1 a 64 caratteri ASCII, con una lettera o cifra iniziale,
 poi lettere, cifre, trattini o underscore. Le maiuscole sono significative.
 Il raggruppamento è logico in SQLite e non introduce permessi di accesso.
+
+In **Gestione namespace** scegli **+ Nuovo namespace** per creare un gruppo
+vuoto oppure seleziona un gruppo per cambiarne nome o descrizione (massimo
+500 caratteri). Puoi eliminare solo gruppi vuoti. Generale è la radice
+permanente. Selezionando un gruppo vuoto nel menu si apre **Nuova API**.
+
+Per spostare una bozza scegli **API da spostare** e **Nuova destinazione**,
+poi **Sposta API**. Un file omonimo blocca lo spostamento. L'editor segue
+le modifiche al percorso senza ricaricare il testo. I link alle bozze usano
+il percorso nuovo. Gli URL delle pubblicazioni YAML e della documentazione
+restano validi anche se il percorso precedente viene riutilizzato. Usa gli
+URL restituiti dalla GUI o da MCP perché la chiave pubblica è permanente.
+
+| Strumento MCP | Argomenti | Effetto |
+|---|---|---|
+| `list_namespaces` | Nessuno | Nome, descrizione e conteggio API dei gruppi espliciti |
+| `create_namespace` | `name`, `description` facoltativa | Crea un gruppo vuoto |
+| `update_namespace` | `name`, `description` | Aggiorna la descrizione |
+| `rename_namespace` | `name`, `newName` | Rinomina il gruppo e aggiorna tutti i percorsi |
+| `delete_namespace` | `name` | Elimina un gruppo vuoto |
+| `move_api` | `apiFile`, `destination` | Sposta in un gruppo esistente o nella radice con `""` |
+
+Al primo avvio dopo l'aggiornamento la migrazione SQLite registra i gruppi
+già presenti. Riavvia sia la GUI sia MCP con la stessa versione del codice.
 
 MCP usa la chiave completa restituita da `list_apis` per ogni operazione.
 Ad esempio `Provisioning/ordini.yaml` ed `Ecommerce/ordini.yaml` hanno
@@ -136,7 +160,7 @@ Chiedi al client di elencare le operazioni con list_operations, leggere
 il documento con read_openapi o verificarlo con validate_openapi.
 Usa `list_apis` per elencare le bozze. Passa `"apiFile": "ordini.yaml"`
 a ogni strumento di lettura o scrittura per lavorare su quella bozza.
-Se omesso, il nome predefinito è `openapi.yaml`. Ogni chiamata rilegge la bozza salvata. Le modifiche nel browser restano
+Se omesso, viene aperto `openapi.yaml` nella radice o, se spostato e non sostituito, nel suo nuovo gruppo. Ogni chiamata rilegge la bozza salvata. Le modifiche nel browser restano
 locali fino al salvataggio. Il server MCP non richiede riavvio. Usa un singolo documento con percorsi
 definiti direttamente in paths o tramite riferimenti locali. I riferimenti esterni non vengono risolti.
 
