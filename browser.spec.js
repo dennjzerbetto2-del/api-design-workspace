@@ -1136,3 +1136,68 @@ test('MCP catalog and publications synchronize with the open GUI', async t => {
   assert.match((await invoke('read_version', { version: 2 })).content[0].text, /Updated orders/);
   assert.equal((await invoke('read_version', { version: 1 })).content[0].text, yaml);
 });
+
+test('3.1 preview, typed schema controls, release review and live MCP stay in sync', { timeout: 90000 }, async t => {
+  const { base, client } = await workspace(t);
+  const apiFile = 'sample31.yaml';
+  const invoke = async (name, args = {}) => {
+    const response = await client.callTool({ name, arguments: { apiFile, ...args } });
+    assert.ok(!response.isError, response.content[0].text);
+    return response;
+  };
+  const doc = {
+    openapi: '3.1.0', info: { title: 'Workflow', version: '1', summary: 'Overview' },
+    paths: { '/state': { get: { summary: 'State', responses: {
+      200: { description: 'OK', content: { 'application/json': {
+        schema: { $ref: '#/components/schemas/Result' },
+        examples: { mismatch: { value: { status: 'pending' } } }
+      } } }
+    } } } },
+    components: { schemas: { Result: { type: 'object', properties: {
+      status: { type: ['string','null'], const: 'ready', examples: ['ready'], pattern: '^r' }
+    }, 'x-examples': { sample: { status: 'ready' } }, 'x-owner': 'Team' } } }
+  };
+  const created = await invoke('import_api', { yaml: JSON.stringify(doc) });
+  await invoke('publish_api', created.structuredContent);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(15000);
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const field = name => page.getByLabel(name, { exact: true });
+  await page.goto(base + '/?api=' + apiFile);
+  await page.getByText('OpenAPI 3.1.0 · Documento valido').waitFor();
+  await page.locator('#preview31 .opblock').waitFor();
+  assert.equal(await page.locator('.errors-wrapper').count(), 0);
+  await click('Moduli API');
+  await field('Categoria').selectOption('info');
+  await field('Riepilogo API').fill('Edited summary');
+  await click('Conferma voce');
+  await field('Categoria').selectOption('schemas');
+  await page.locator('#records').getByText('Result', { exact: true }).click();
+  await page.locator('summary').filter({ hasText: /^status$/ }).first().click();
+  const prop = page.locator('#fields details.field').filter({ has: field('Nome proprietà') }).first();
+  await prop.getByText('Vincoli e riferimento', { exact: true }).click();
+  await prop.getByLabel('Espressione regolare').fill('^ready$');
+  await click('Conferma voce');
+  await click('Applica all’editor');
+  await click('Salva ' + apiFile);
+  await page.getByText('Salvato su disco').waitFor();
+  const saved = await invoke('read_openapi');
+  doc.info.summary = 'Edited summary';
+  doc.components.schemas.Result.properties.status.pattern = '^ready$';
+  const { parse } = await import('yaml');
+  assert.deepEqual(parse(saved.content[0].text), doc);
+  await click('Pubblicazione');
+  await page.locator('#report').filter({ hasText: /3 esempi verificati/ }).waitFor();
+  assert.match(await page.locator('#report').textContent(), /1 potenzialmente incompatibili/);
+  const url = await page.getByRole('link', { name: /Documentazione/ }).getAttribute('href');
+  await click('Torna alla definizione');
+  await invoke('update_endpoint', { revision: saved.structuredContent.revision,
+    path: '/state', method: 'get', changes: { summary: 'Remote summary' } });
+  await page.locator('#preview31 .opblock').filter({ hasText: 'Remote summary' }).waitFor();
+  await page.goto(base + url);
+  await page.locator('.opblock').filter({ hasText: 'State' }).waitFor();
+  assert.doesNotMatch(await page.locator('#documentation').innerText(), /Remote summary/);
+  assert.equal(await page.locator('.try-out').count(), 0);
+});

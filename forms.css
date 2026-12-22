@@ -50,3 +50,7 @@
 #forms .reference-panel { margin:12px 0; padding:12px; background:#edf6ff; border-left:3px solid #347198; overflow-wrap:anywhere }
 #forms .reference-panel p { margin:0 0 8px }
 #forms .reference-panel button { margin-top:10px }
+#forms .schema31 > fieldset { display:flex; flex-wrap:wrap; gap:12px; min-width:0 }
+#forms .schema31 > fieldset label { margin:4px 0 }
+#forms .schema31 details { border-left:2px solid #c6d9e3; padding-left:10px; margin-block:6px }
+#forms .schema31 summary { overflow-wrap:anywhere }

@@ -1,3 +1,4 @@
+import { schema31 } from './schema-form.js';
 import { lookup, pointer, sharedRoutes } from './path-refs.js';
 import { operationForm } from './operation.js';
 import { globalSections, globalForm, stageGlobal } from './globals.js';
@@ -282,6 +283,10 @@ export function initForms(editor, message) {
     const first = Object.values(api.paths ?? {}).flatMap(item => methods.map(m => item?.[m]?.operationId)).find(Boolean);
     const value = item ? (shared ? item.item : item.item[path[2]]) : path ? path.reduce((obj, key) => obj[key], api) : shared ? {} : template(section, first);
     const advanced = (panel, data, fixed) => group(panel, data, refs, dirty, fixed);
+    if (section === 'schemas' && supportsPathItems(doc)) {
+      read = schema31(fields, value, advanced, dirty);
+      return;
+    }
     if (section === 'pathItems') {
       read = pathItemForm(fields, value, api, advanced, dirty, path);
       return;

@@ -1,3 +1,4 @@
+import { schema31 } from './schema-form.js';
 import { methods } from './models.js';
 import { globalForm } from './globals.js';
 
@@ -137,7 +138,7 @@ export function operationForm(parent, operation, api, advanced, dirty, previous,
   function definition(panel, kind, title, original, render, absent = false) {
     const modes = { inline: 'Definizione locale', ref: 'Riferimento' };
     if (absent) modes.none = 'Assente';
-    const initial = original?.$ref ? 'ref' : original ? 'inline' : 'none';
+    const initial = original?.$ref ? 'ref' : original !== undefined ? 'inline' : 'none';
     const mode = input(panel, 'Tipo di ' + title, initial, modes);
     const local = node(panel, 'fieldset');
     const readLocal = render(local, original?.$ref ? undefined : original);
@@ -146,6 +147,7 @@ export function operationForm(parent, operation, api, advanced, dirty, previous,
     for (const key of Object.keys(api.components?.[kind] ?? {})) {
       options['#/components/' + kind + '/' + key] = key;
     }
+    if (original?.$ref) options[original.$ref] ??= original.$ref;
     const ref = input(refs, 'Valore ' + title, original?.$ref ?? '', options);
     const sync = () => {
       local.hidden = local.disabled = mode.value !== 'inline';
@@ -177,6 +179,7 @@ export function operationForm(parent, operation, api, advanced, dirty, previous,
 
   function schemaForm(panel, schema, optionalSchema = false) {
     return definition(panel, 'schemas', 'schema', optionalSchema ? schema : schema ?? { type: 'string' }, (box, value = { type: 'string' }) => {
+      if (api.openapi?.startsWith('3.1.')) return schema31(box, value, advanced, dirty);
       const { type, ...rest } = value;
       const choice = input(box, 'Tipo schema', type ?? '', {
         '': 'Non specificato', string: 'Stringa', integer: 'Intero', number: 'Numero',

@@ -5,7 +5,7 @@ export const selected = new URLSearchParams(location.search).get('api') || 'open
 const api = '/apis/' + encodeURIComponent(selected);
 export const draft = api + '/draft';
 
-export async function initWorkspace(isDirty, getRevision) {
+export async function initWorkspace(isDirty, getRevision, getText) {
   const selector = byId('apiFile');
   const create = byId('createApi');
   const releases = byId('releases');
@@ -54,6 +54,49 @@ export async function initWorkspace(isDirty, getRevision) {
     finally { submit.disabled = false; }
   };
 
+  const baseline = byId('baseline');
+  const report = byId('report');
+  let reviewRequest = 0;
+  async function review() {
+    const id = ++reviewRequest;
+    report.textContent = 'Analisi in corso…';
+    try {
+      const result = await fetch(api + '/review?version=' + baseline.value, { method: 'POST', body: getText() });
+      if (!result.ok) throw Error();
+      const { checked, warnings, edges, changes } = await result.json();
+      if (id !== reviewRequest) return;
+      report.textContent = checked + ' esempi verificati · ' + warnings.length + ' avvisi';
+      function section(title, rows, expanded) {
+        const panel = document.createElement('details');
+        panel.open = expanded;
+        const summary = document.createElement('summary');
+        summary.textContent = title + ' (' + rows.length + ')';
+        const list = document.createElement('ul');
+        for (const row of rows) {
+          const item = document.createElement('li');
+          if (row.risk) item.className = 'risk';
+          if (row.from) {
+            item.className = 'relation';
+            for (const text of [row.from, '→', row.to]) {
+              const node = document.createElement('span');
+              node.textContent = text;
+              item.append(node);
+            }
+          } else item.textContent = row.text;
+          list.append(item);
+        }
+        panel.append(summary, list);
+        report.append(panel);
+      }
+      if (warnings.length) section('Avvisi di qualità', warnings.map(text => ({ text })), true);
+      if (baseline.value) section('Differenze · ' + changes.filter(c => c.risk).length + ' potenzialmente incompatibili',
+        changes.map(c => ({ risk: c.risk, text: (c.risk ? '⚠ ' : '') + c.kind + ' · ' + c.path + ' · ' + c.before + ' → ' + c.after })), true);
+      section('Relazioni tra schemi', edges, false);
+    } catch {
+      if (id === reviewRequest) report.textContent = 'Analisi non disponibile. Controlla la validità della bozza.';
+    }
+  }
+  baseline.onchange = review;
   let historyRequest = 0;
   async function history() {
     const request = ++historyRequest;
@@ -64,6 +107,9 @@ export async function initWorkspace(isDirty, getRevision) {
     if (request !== historyRequest) return;
     if (list.childElementCount === rows.length && list.textContent) return;
     list.replaceChildren();
+    baseline.replaceChildren(...rows.map(row => new Option('Versione ' + row.version, row.version)));
+    if (!rows.length) baseline.add(new Option('Nessuna versione precedente', ''));
+    review();
     if (!rows.length) list.textContent = 'Nessuna versione pubblicata.';
     for (const row of rows) {
       const link = document.createElement('a');
@@ -71,13 +117,22 @@ export async function initWorkspace(isDirty, getRevision) {
       link.href = '/published/' + encodeURIComponent(selected) + '/' + row.version + '.yaml';
       link.target = '_blank';
       link.rel = 'noopener';
-      list.append(link);
+      const docs = document.createElement('a');
+      docs.href = '/docs/' + encodeURIComponent(selected) + '/' + row.version;
+      docs.textContent = 'Documentazione · v' + row.version;
+      docs.target = '_blank';
+      docs.rel = 'noopener';
+      const rowLinks = document.createElement('div');
+      rowLinks.append(link, docs);
+      list.append(rowLinks);
     }
   }
   byId('publication').onclick = async () => {
     byId('releaseName').textContent = selected;
     feedback.textContent = isDirty() ? 'Salva la bozza prima di pubblicare.' : '';
     publish.disabled = isDirty() || byId('save').disabled;
+    byId('versions').replaceChildren();
+    report.replaceChildren();
     releases.showModal();
     try { await history(); }
     catch { feedback.textContent = 'Cronologia non disponibile.'; }
