@@ -1,26 +1,136 @@
 import { stringify } from 'yaml';
 
 const byId = id => document.getElementById(id);
-export const selected = new URLSearchParams(location.search).get('api') || 'openapi.yaml';
-const api = '/apis/' + encodeURIComponent(selected);
-export const draft = api + '/draft';
+export let selected = new URLSearchParams(location.search).get('api') || 'openapi.yaml';
+let api = '/apis/' + encodeURIComponent(selected);
+export let draft = api + '/draft';
 
-export async function initWorkspace(isDirty, getRevision, getText) {
+export async function initWorkspace(identity, isDirty, getRevision, getText) {
   const selector = byId('apiFile');
   const create = byId('createApi');
   const releases = byId('releases');
   const publish = byId('publish');
   const feedback = byId('releaseStatus');
-  async function refreshNames() {
-    const response = await fetch('/apis');
-    if (!response.ok) throw Error();
-    const names = await response.json();
-    if (names.length === selector.length && names.every((name, i) => selector.options[i].value === name)) return;
-    selector.replaceChildren(...names.map(name => new Option(name, name)));
-    selector.value = selected;
+  const namespace = byId('namespace');
+  const destination = byId('destination');
+  const group = name => name.includes('/') ? name.split('/')[0] : '';
+  const basename = name => name.split('/').at(-1);
+  const dialog = byId('spaceDialog');
+  const managed = byId('managedSpace');
+  const target = byId('moveTarget');
+  const moving = byId('moveFile');
+  const status = byId('spaceStatus');
+  const spaceName = byId('spaceName');
+  const description = byId('spaceDescription');
+  let current = group(selected);
+  let files = [];
+  let spaces = [];
+  let snapshot;
+  let request = 0;
+  function showDetails() {
+    const row = spaces.find(space => space.name === managed.value);
+    spaceName.value = row?.name || '';
+    description.value = row?.description || '';
+    byId('addSpace').hidden = !!row;
+    byId('describeSpace').hidden = byId('renameSpace').hidden = byId('removeSpace').hidden = !row;
+    byId('removeSpace').disabled = !!row?.count;
+    status.textContent = '';
   }
+  managed.onchange = showDetails;
+  async function refreshNames() {
+    const sequence = ++request;
+    const response = await fetch('/repository');
+    if (!response.ok) throw Error();
+    const data = await response.json();
+    if (sequence !== request || snapshot === JSON.stringify(data)) return;
+    snapshot = JSON.stringify(data);
+    const previousDescription = spaces.find(row => row.name === managed.value)?.description;
+    spaces = data.namespaces;
+    if (managed.value && description.value === previousDescription) {
+      description.value = spaces.find(row => row.name === managed.value)?.description ?? '';
+    }
+    files = data.entries.map(row => row.path);
+    const path = data.entries.find(row => row.id === identity)?.path;
+    if (path && path !== selected) {
+      // Follow the same draft without reloading unsaved editor text.
+      selected = path;
+      current = group(path);
+      api = '/apis/' + encodeURIComponent(path);
+      draft = api + '/draft';
+      window.history.replaceState(null, '', '?api=' + encodeURIComponent(path));
+      if (releases.open) byId('releaseName').textContent = path;
+    }
+    const groups = ['', ...spaces.map(row => row.name)];
+    const options = () => groups.map(key => new Option(key || 'Generale (senza namespace)', key));
+    namespace.replaceChildren(...options());
+    namespace.value = current;
+    byId('spaces').replaceChildren(...spaces.map(row => new Option(row.name, row.name)));
+    selector.replaceChildren(...files.filter(name => group(name) === current)
+      .map(name => new Option(basename(name), name)));
+    selector.value = selected;
+    const previous = managed.value;
+    const file = moving.value;
+    const destination = target.value;
+    managed.replaceChildren(new Option('+ Nuovo namespace', ''),
+      ...spaces.map(row => new Option(row.name + ' · ' + row.count + ' API', row.name)));
+    if (spaces.some(row => row.name === previous)) managed.value = previous;
+    moving.replaceChildren(...files.map(name => new Option(name, name)));
+    moving.value = files.includes(file) ? file : selected;
+    target.replaceChildren(...options());
+    if (groups.includes(destination)) target.value = destination;
+    if (dialog.open && previous && !managed.value) showDetails();
+    byId('removeSpace').disabled = !!spaces.find(row => row.name === managed.value)?.count;
+  }
+  byId('manageSpaces').onclick = () => {
+    managed.value = current;
+    moving.value = selected;
+    target.value = current ? '' : spaces[0]?.name || '';
+    showDetails();
+    dialog.showModal();
+  };
+  function bind(button, action, values) {
+    const control = byId(button);
+    control.onclick = async () => {
+      const args = values();
+      if (action === 'delete_namespace' && !confirm('Eliminare il namespace vuoto ' + args.name + '?')) return;
+      control.disabled = true;
+      status.textContent = '';
+      try {
+        const response = await fetch('/repository/' + action, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args)
+        });
+        if (!response.ok) throw Error(await response.text());
+        const result = await response.json();
+        await refreshNames();
+        managed.value = action === 'delete_namespace' ? '' : result.name ?? group(result.apiFile);
+        showDetails();
+        if (result.apiFile) moving.value = result.apiFile;
+        status.textContent = result.apiFile ? 'API spostata in ' + result.apiFile : 'Namespace aggiornati.';
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        control.disabled = button === 'removeSpace' && !!spaces.find(row => row.name === managed.value)?.count;
+      }
+    };
+  }
+  bind('addSpace', 'create_namespace', () => ({ name: spaceName.value, description: description.value }));
+  bind('describeSpace', 'update_namespace', () => ({ name: managed.value, description: description.value }));
+  bind('renameSpace', 'rename_namespace', () => ({ name: managed.value, newName: spaceName.value }));
+  bind('removeSpace', 'delete_namespace', () => ({ name: managed.value }));
+  bind('moveApi', 'move_api', () => ({ apiFile: moving.value, destination: target.value }));
   await refreshNames();
-  byId('save').textContent = 'Salva ' + selected;
+  byId('save').textContent = 'Salva ' + basename(selected);
+  namespace.onchange = () => {
+    const next = files.find(name => group(name) === namespace.value);
+    if (next && canLeave()) location.assign('?api=' + encodeURIComponent(next));
+    else {
+      if (!next && canLeave()) {
+        destination.value = namespace.value;
+        create.showModal();
+      }
+      namespace.value = current;
+    }
+  };
   function canLeave() {
     return !byId('save').disabled && (!isDirty() || confirm('Scartare le modifiche non salvate?'));
   }
@@ -29,7 +139,9 @@ export async function initWorkspace(isDirty, getRevision, getText) {
     else selector.value = selected;
   };
   byId('newApi').onclick = () => {
-    if (canLeave()) create.showModal();
+    if (!canLeave()) return;
+    destination.value = current;
+    create.showModal();
   };
   byId('importFile').onchange = event => {
     const file = event.target.files[0];
@@ -37,7 +149,8 @@ export async function initWorkspace(isDirty, getRevision, getText) {
   };
   byId('creation').onsubmit = async event => {
     event.preventDefault();
-    const name = byId('filename').value.trim();
+    const filename = byId('filename').value.trim();
+    const name = destination.value ? destination.value + '/' + filename : filename;
     const file = byId('importFile').files[0];
     const error = byId('createError');
     const submit = byId('createDraft');
@@ -45,7 +158,7 @@ export async function initWorkspace(isDirty, getRevision, getText) {
     try {
       if (file?.size > 1048576) throw Error('Il documento supera 1 MiB.');
       const body = file ? await file.text() : stringify({
-        openapi: '3.1.0', info: { title: name.replace(/\.ya?ml$/, ''), version: '1.0.0' }, paths: {}
+        openapi: '3.1.0', info: { title: filename.replace(/\.ya?ml$/, ''), version: '1.0.0' }, paths: {}
       });
       const result = await fetch('/apis/' + encodeURIComponent(name), { method: 'POST', body });
       if (!result.ok) throw Error(result.status === 409 ? 'Nome già in uso.' : 'Controlla il nome e la validità del documento OpenAPI.');
@@ -114,11 +227,11 @@ export async function initWorkspace(isDirty, getRevision, getText) {
     for (const row of rows) {
       const link = document.createElement('a');
       link.textContent = 'Versione ' + row.version + ' · ' + row.created + ' UTC';
-      link.href = '/published/' + encodeURIComponent(selected) + '/' + row.version + '.yaml';
+      link.href = '/published/' + encodeURIComponent(row.id) + '/' + row.version + '.yaml';
       link.target = '_blank';
       link.rel = 'noopener';
       const docs = document.createElement('a');
-      docs.href = '/docs/' + encodeURIComponent(selected) + '/' + row.version;
+      docs.href = '/docs/' + encodeURIComponent(row.id) + '/' + row.version;
       docs.textContent = 'Documentazione · v' + row.version;
       docs.target = '_blank';
       docs.rel = 'noopener';
@@ -155,7 +268,10 @@ export async function initWorkspace(isDirty, getRevision, getText) {
   // Keep the catalog current without touching the editor or interrupting a draft.
   async function refreshCatalog() {
     try {
-      if (!document.hidden) await (releases.open ? history() : refreshNames());
+      if (!document.hidden) {
+        await refreshNames();
+        if (releases.open) await history();
+      }
     } catch { /* Retry on the next tick without discarding the last visible data. */ }
     finally { setTimeout(refreshCatalog, 2000); }
   }
