@@ -2,7 +2,7 @@ import { lookup, pointer, sharedRoutes } from './path-refs.js';
 import { operationForm } from './operation.js';
 import { globalSections, globalForm, stageGlobal } from './globals.js';
 import { parseDocument } from 'yaml';
-import { methods, categories, records, stage, stagePath, template, setReference, detach } from './models.js';
+import { supportsPathItems, methods, categories, records, stage, stagePath, template, setReference, detach } from './models.js';
 
 const byId = id => document.getElementById(id);
 function element(tag, text, cls) {
@@ -109,6 +109,55 @@ function group(container, data, refs, dirty, fixed = false) {
   };
 }
 
+function pathItemForm(fields, value, api, advanced, dirty, path) {
+  const routes = path ? sharedRoutes(api, path) : [];
+  if (routes.length) fields.append(element('p', 'Le modifiche interessano ' + routes.join(', ')));
+  if (Object.hasOwn(value, '$ref')) return advanced(fields, value);
+  const shared = operationForm(fields, value, api, advanced, dirty, path, true);
+  const extras = Object.entries(value).filter(([key]) =>
+    !methods.includes(key) && !['summary', 'description', 'parameters', 'servers'].includes(key));
+  const select = element('select');
+  select.setAttribute('aria-label', 'Metodo da aggiungere');
+  options(select, Object.fromEntries(methods.map(m => [m, m.toUpperCase()])));
+  const entries = new Map();
+  function refresh() {
+    for (const option of select.options) option.disabled = entries.has(option.value);
+    select.value = methods.find(m => !entries.has(m)) ?? '';
+    add.disabled = !select.value;
+  }
+  function append(method, operation) {
+    const panel = element('details');
+    panel.open = !operation;
+    panel.append(element('summary', method.toUpperCase()), button('Rimuovi ' + method.toUpperCase(), () => {
+      entries.delete(method);
+      panel.remove();
+      refresh();
+      dirty();
+    }));
+    fields.append(panel);
+    entries.set(method, operationForm(panel, operation ?? template('paths'), api, advanced, dirty,
+      path && [...path, method]));
+    refresh();
+  }
+  const add = button('Aggiungi metodo', () => {
+    append(select.value);
+    dirty();
+  });
+  fields.append(element('h3', 'Operazioni'), select, add);
+  for (const method of methods) if (value[method]) append(method, value[method]);
+  return () => {
+    const result = { ...Object.fromEntries(extras), ...shared() };
+    const ids = new Set();
+    for (const [method, read] of entries) {
+      const operation = read();
+      if (operation.operationId && ids.has(operation.operationId)) throw Error('ID operazione duplicato.');
+      ids.add(operation.operationId);
+      result[method] = operation;
+    }
+    return result;
+  };
+}
+
 export function initForms(editor, message) {
   const dialog = byId('forms');
   const category = byId('category');
@@ -137,7 +186,7 @@ export function initForms(editor, message) {
     path = selected;
     pending = false;
     apply.disabled = !changed;
-    status.textContent = changed ? 'Bozza pronta. Applica e poi salva openapi.yaml.' : 'Conferma ogni voce per aggiungerla alla bozza.';
+    status.textContent = changed ? 'Bozza pronta. Applica e poi salva la bozza.' : 'Conferma ogni voce per aggiungerla alla bozza.';
     const nav = byId('records');
     nav.replaceChildren();
     const global = Object.hasOwn(globalSections, section);
@@ -161,7 +210,7 @@ export function initForms(editor, message) {
     }
     const endpoint = section === 'paths';
     identifier.readOnly = shared && !!path;
-    byId('formTitle').textContent = (path ? 'Modifica · ' : 'Nuovo · ') + (shared ? 'Percorso' : categories[section]);
+    byId('formTitle').textContent = (path ? 'Modifica · ' : 'Nuovo · ') + (shared ? 'Percorso' : category.selectedOptions[0].text);
     byId('methodLabel').hidden = !endpoint;
     byId('nameLabel').textContent = endpoint || shared ? 'Percorso' : 'Nome componente';
     identifier.value = path ? path[endpoint || shared ? 1 : 2] : '';
@@ -232,8 +281,13 @@ export function initForms(editor, message) {
     }
     const first = Object.values(api.paths ?? {}).flatMap(item => methods.map(m => item?.[m]?.operationId)).find(Boolean);
     const value = item ? (shared ? item.item : item.item[path[2]]) : path ? path.reduce((obj, key) => obj[key], api) : shared ? {} : template(section, first);
+    const advanced = (panel, data, fixed) => group(panel, data, refs, dirty, fixed);
+    if (section === 'pathItems') {
+      read = pathItemForm(fields, value, api, advanced, dirty, path);
+      return;
+    }
     read = endpoint || shared
-      ? operationForm(fields, value, api, (panel, data, fixed) => group(panel, data, refs, dirty, fixed), dirty, endpoint && item ? [...item.keys, path[2]] : path, shared)
+      ? operationForm(fields, value, api, advanced, dirty, endpoint && item ? [...item.keys, path[2]] : path, shared)
       : group(fields, value, refs, dirty);
     record.scrollTop = 0;
   }
@@ -245,6 +299,8 @@ export function initForms(editor, message) {
       message.textContent = 'Correggi lo YAML prima di aprire i moduli.';
       return;
     }
+    category.querySelector('option[value="pathItems"]')?.remove();
+    if (supportsPathItems(doc)) category.add(new Option('Percorsi riutilizzabili', 'pathItems'));
     category.value = 'paths';
     changed = false;
     show();
@@ -301,7 +357,12 @@ export function initForms(editor, message) {
     }
     const label = path ? path.join(' / ') : globalSections[section];
     if (!confirm('Eliminare ' + label + '?')) return;
-    doc = path ? stage(doc, path, null) : stageGlobal(doc, section, undefined);
+    try {
+      doc = path ? stage(doc, path, null) : stageGlobal(doc, section, undefined);
+    } catch (error) {
+      status.textContent = error.message;
+      return;
+    }
     changed = true;
     show();
   };

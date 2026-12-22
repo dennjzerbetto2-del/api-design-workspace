@@ -423,3 +423,36 @@ test('targeted updates accept unquoted HTTP status keys without creating duplica
   await assert.rejects(edit('edit_entries', { edits: [{ action: 'add', path, value: {} }] }), /already exists/);
   assert.match(await call('read_openapi'), /description: Updated/);
 });
+
+test('SQLite isolates YAML revisions and enforces immutable, independent releases', async t => {
+  const { base, catalog, call, client } = await workspace(t);
+  const yaml = await call('read_openapi');
+  const apiFile = 'other.yml';
+  const api = base + '/apis/' + apiFile;
+  const post = (body, origin = base) => fetch(api, { method: 'POST', headers: { origin }, body });
+  assert.equal((await post(yaml, 'https://example.org')).status, 403);
+  assert.equal((await post('bad')).status, 422);
+  assert.equal((await post(yaml)).status, 201);
+  assert.equal((await post(yaml)).status, 409);
+  assert.ok(JSON.parse(await call('list_apis')).includes(apiFile));
+  const other = catalog.read(apiFile);
+  const original = catalog.read('openapi.yaml');
+  assert.notEqual(other.tag, original.tag);
+  const publish = tag => fetch(api + '/releases', { method: 'POST', headers: { origin: base, 'if-match': tag } });
+  assert.equal((await publish(original.tag)).status, 412);
+  assert.equal((await publish(other.tag)).status, 201);
+  assert.equal((await publish(other.tag)).status, 409);
+  const result = await client.callTool({ name: 'update_endpoint', arguments: {
+    apiFile, revision: other.tag.slice(1, -1), path: '/projects', method: 'get', changes: { summary: 'Only other' }
+  } });
+  assert.ok(!result.isError);
+  assert.match(catalog.read(apiFile).yaml, /Only other/);
+  assert.equal(await call('read_openapi'), yaml);
+  assert.equal((await publish(other.tag)).status, 412);
+  const url = base + '/published/other.yml/1.yaml';
+  assert.equal((await fetch(url, { method: 'PUT', headers: { origin: base }, body: 'changed' })).status, 404);
+  assert.throws(() => catalog.db.exec('DELETE FROM releases'), /Immutable/);
+  assert.throws(() => catalog.db.exec("UPDATE releases SET yaml='changed'"), /Immutable/);
+  assert.equal(await (await fetch(url)).text(), yaml);
+  assert.deepEqual(catalog.history('openapi.yaml'), []);
+});

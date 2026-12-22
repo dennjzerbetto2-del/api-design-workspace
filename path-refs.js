@@ -15,6 +15,18 @@ function decode(ref) {
   throw Error('Il riferimento non punta a un Path Item supportato.');
 }
 
+// Include intermediate aliases, which sharedRoutes resolves to their final target.
+export function referencesTo(api, keys) {
+  const ref = pointer(keys);
+  const items = [...Object.entries(api.paths ?? {}), ...Object.entries(api.components?.pathItems ?? {})
+    .map(([name, item]) => ['components/pathItems/' + name, item])];
+  return items.filter(([, item]) => {
+    if (!item?.$ref) return false;
+    try { return pointer(decode(item.$ref)) === ref; }
+    catch { return false; }
+  }).map(([name]) => name);
+}
+
 export function target(api, route) {
   let keys = ['paths', route];
   const visited = new Set();

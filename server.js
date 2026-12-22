@@ -2,55 +2,61 @@ import { target as pathTarget, lookup, sharedRoutes } from './path-refs.js';
 import { locate, change } from './sections.js';
 import { parseDocument, isMap } from 'yaml';
 import { z } from 'zod';
-import { revision, saveContract } from './contract.js';
-import { fileURLToPath } from 'node:url';
+import { Catalog, filename, defaultApi } from './catalog.js';
+import { validateContract } from './contract.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import SwaggerParser from '@apidevtools/swagger-parser';
-import { readFile } from 'node:fs/promises';
 
-const file = new URL('./openapi.yaml', import.meta.url);
+const catalog = new Catalog();
+const apiFile = z.string().regex(filename).optional().default(defaultApi).describe('Draft filename from list_apis, default openapi.yaml');
 const server = new McpServer({ name: 'api-design-workspace', version: '0.1.0' });
 
 function tool(name, description, run) {
-  server.registerTool(name, { description, annotations: { readOnlyHint: true } }, async () => ({
-    content: [{ type: 'text', text: await run() }]
+  server.registerTool(name, { description, inputSchema: { apiFile }, annotations: { readOnlyHint: true } }, async ({ apiFile }) => ({
+    content: [{ type: 'text', text: await run(apiFile) }]
   }));
 }
 
+server.registerTool('list_apis', {
+  description: 'List available YAML drafts for apiFile', annotations: { readOnlyHint: true }
+}, async () => ({ content: [{ type: 'text', text: JSON.stringify(catalog.list()) }] }));
+
 server.registerTool('read_openapi', {
+  inputSchema: { apiFile },
   description: 'Read YAML and its revision for save_openapi',
   annotations: { readOnlyHint: true }
-}, async () => {
-  const text = await readFile(file, 'utf8');
+}, async ({ apiFile }) => {
+  const { yaml: text, tag } = catalog.read(apiFile);
   return {
     content: [{ type: 'text', text }],
-    structuredContent: { revision: revision(text).slice(1, -1) }
-  };
-});
-
-server.registerTool('save_openapi', {
-  description: 'Replace openapi.yaml with the complete edited YAML after validation. Read first.',
-  annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-  inputSchema: {
-    yaml: z.string().describe('Complete updated OpenAPI document'),
-    revision: z.string().regex(/^[a-f0-9]{64}$/).describe('Revision from read_openapi')
-  }
-}, async ({ yaml, revision }) => {
-  const tag = await saveContract(fileURLToPath(file), yaml, '"' + revision + '"');
-  return {
-    content: [{ type: 'text', text: 'Saved openapi.yaml ' + tag }],
     structuredContent: { revision: tag.slice(1, -1) }
   };
 });
 
-tool('validate_openapi', 'Validate the saved single-file contract', async () => {
-  const api = await SwaggerParser.validate(fileURLToPath(file), { resolve: { external: false } });
+server.registerTool('save_openapi', {
+  description: 'Replace the selected draft with the complete edited YAML after validation. Read first.',
+  annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+  inputSchema: {
+    apiFile, yaml: z.string().describe('Complete updated OpenAPI document'),
+    revision: z.string().regex(/^[a-f0-9]{64}$/).describe('Revision from read_openapi')
+  }
+}, async ({ apiFile, yaml, revision }) => {
+  const tag = await catalog.save(apiFile, yaml, '"' + revision + '"');
+  return {
+    content: [{ type: 'text', text: 'Saved ' + apiFile + ' ' + tag }],
+    structuredContent: { revision: tag.slice(1, -1) }
+  };
+});
+
+tool('validate_openapi', 'Validate the saved single-file contract', async apiFile => {
+  const { yaml } = catalog.read(apiFile);
+  await validateContract(yaml);
+  const api = parseDocument(yaml).toJS();
   return api.info.title + ' ' + api.info.version + ' OK';
 });
 
-tool('list_operations', 'List HTTP methods, paths and operation IDs', async () => {
-  const api = await SwaggerParser.parse(fileURLToPath(file));
+tool('list_operations', 'List HTTP methods, paths and operation IDs', async apiFile => {
+  const api = parseDocument(catalog.read(apiFile).yaml).toJS();
   return JSON.stringify(Object.keys(api.paths ?? {}).filter(path => path.startsWith('/')).flatMap(path => {
     const { item } = lookup(api, path);
     return methods.filter(method => item?.[method]).map(method => ({
@@ -67,15 +73,14 @@ const target = {
 };
 const fields = z.record(z.string(), z.json());
 
-async function editContract(expected, label, apply) {
-  const source = await readFile(file, 'utf8');
-  const tag = revision(source);
+async function editContract(apiFile, expected, label, apply) {
+  const { yaml: source, tag } = catalog.read(apiFile);
   if (tag !== '"' + expected + '"') throw Error('Revision conflict. Read the file again.');
   const doc = parseDocument(source);
   if (doc.errors.length) throw doc.errors[0];
   apply(doc);
   const text = doc.toString({ lineWidth: 0 });
-  const saved = await saveContract(fileURLToPath(file), text, tag);
+  const saved = await catalog.save(apiFile, text, tag);
   return {
     content: [{ type: 'text', text: 'Saved ' + label + ' ' + saved }],
     structuredContent: { revision: saved.slice(1, -1) }
@@ -96,9 +101,9 @@ function endpointTool(action, description, inputSchema) {
   server.registerTool(action + '_endpoint', {
     description: description + ' Local path references edit the shared target for all aliases.',
     annotations: { readOnlyHint: false, destructiveHint: action !== 'add', openWorldHint: false },
-    inputSchema: { ...target, ...inputSchema }
-  }, async ({ path, method, revision: expected, operation, changes }) =>
-    editContract(expected, method.toUpperCase() + ' ' + path, doc => {
+    inputSchema: { apiFile, ...target, ...inputSchema }
+  }, async ({ apiFile, path, method, revision: expected, operation, changes }) =>
+    editContract(apiFile, expected, method.toUpperCase() + ' ' + path, doc => {
       const api = doc.toJS();
       const parent = api.paths?.[path] ? pathTarget(api, path).keys : ['paths', path];
       const key = [...parent, method.toLowerCase()];
@@ -135,12 +140,12 @@ function componentTool(kind, action, description, inputSchema) {
     description,
     annotations: { readOnlyHint: false, destructiveHint: action !== 'add', openWorldHint: false },
     inputSchema: {
-      name: z.string().regex(/^[a-zA-Z0-9._-]+$/).describe('Key under components.' + section),
+      apiFile, name: z.string().regex(/^[a-zA-Z0-9._-]+$/).describe('Key under components.' + section),
       revision: target.revision,
       ...inputSchema
     }
-  }, async ({ name, revision: expected, changes, ...values }) =>
-    editContract(expected, kind + ' ' + name, doc => {
+  }, async ({ apiFile, name, revision: expected, changes, ...values }) =>
+    editContract(apiFile, expected, kind + ' ' + name, doc => {
       const key = ['components', section, name];
       if (action === 'add') {
         if (doc.hasIn(key)) throw Error(label + ' already exists');
@@ -205,9 +210,9 @@ for (const list of [true, false]) {
     description: list ? 'List keys or indexes under any OpenAPI section. Use [] for root.'
       : 'Read one OpenAPI entry by path, including metadata, operations and components.',
     annotations: { readOnlyHint: true },
-    inputSchema: { path: segments }
-  }, async ({ path }) => {
-    const source = await readFile(file, 'utf8');
+    inputSchema: { apiFile, path: segments }
+  }, async ({ apiFile, path }) => {
+    const { yaml: source, tag } = catalog.read(apiFile);
     const doc = parseDocument(source);
     if (doc.errors.length) throw doc.errors[0];
     const node = locate(doc, path);
@@ -220,7 +225,7 @@ for (const list of [true, false]) {
       value = doc.toJS();
       for (const key of path) value = value[key];
     }
-    const result = { revision: revision(source).slice(1, -1), value };
+    const result = { revision: tag.slice(1, -1), value };
     return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
   });
 }
@@ -229,14 +234,14 @@ server.registerTool('edit_entries', {
   description: 'Atomically edit OpenAPI entries including info, servers, tags, externalDocs and security. Parent must exist. Append at list length. Replace takes the complete value. Remove shifts later indexes.',
   annotations: { readOnlyHint: false, destructiveHint: true },
   inputSchema: {
-    revision: target.revision,
+    apiFile, revision: target.revision,
     edits: z.array(z.object({
       action: z.enum(['add', 'replace', 'remove']),
       path: segments.min(1),
       value: z.json().optional()
     })).min(1).max(100)
   }
-}, ({ revision, edits }) => editContract(revision, 'entries', doc => {
+}, ({ apiFile, revision, edits }) => editContract(apiFile, revision, 'entries', doc => {
   for (const edit of edits) change(doc, edit);
 }));
 
