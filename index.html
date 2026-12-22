@@ -147,9 +147,39 @@
   }
 
   const modern = text => String(parse(text)?.openapi).startsWith('3.1.')
-  const use31 = modern(source)
-  const editor = use31 ? await editor31(source) : SwaggerEditorBundle({
-    plugins: [refreshOperationReferences],
+  let use31 = modern(source)
+  // File > Import file normally updates Swagger Editor's 3.0-only validator in place.
+  function versionedImport() {
+    return {
+      wrapComponents: {
+        ImportFileMenuItem: (Original, { React }) => props => React.createElement(Original, {
+          ...props,
+          onDocumentLoad: async text => {
+            let is31
+            try { is31 = modern(text) } catch { is31 = false }
+            if (!is31) return props.onDocumentLoad(text)
+            if (save.disabled || use31) return
+            if (active.specSelectors.specStr() !== source && !confirm('Sostituire le modifiche non salvate con il file importato?')) return
+            save.disabled = true
+            const oldRoot = document.getElementById('swagger-editor')
+            const nextRoot = document.createElement('div')
+            nextRoot.id = oldRoot.id
+            oldRoot.replaceWith(nextRoot)
+            try {
+              active = await editor31(text)
+              use31 = true
+              message.textContent = 'File importato · Modifiche da salvare nella bozza corrente'
+            } catch {
+              nextRoot.replaceWith(oldRoot)
+              message.textContent = 'Impossibile aprire l’editor OpenAPI 3.1.'
+            } finally { save.disabled = false }
+          }
+        })
+      }
+    }
+  }
+  let active = use31 ? await editor31(source) : SwaggerEditorBundle({
+    plugins: [refreshOperationReferences, versionedImport],
     dom_id: '#swagger-editor',
     layout: 'StandaloneLayout',
     presets: [SwaggerEditorStandalonePreset],
@@ -157,6 +187,11 @@
     validatorUrl: null,
     queryConfigEnabled: false
   })
+  // Forms, designer, saving and MCP refresh must always address the active editor.
+  const editor = {
+    get specActions() { return active.specActions },
+    get specSelectors() { return active.specSelectors }
+  }
   if (!use31) editor.specActions.updateSpec(source)
   const designer = initDesigner(editor, message)
   const forms = initForms(editor, message)

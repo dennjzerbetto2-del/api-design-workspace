@@ -46,6 +46,11 @@ correzione. Per OpenAPI 3.0 rimane Swagger Editor. Quando cambia la versione
 del formato tra 3.0 e 3.1 la pagina ricarica l'editor dopo il salvataggio
 o alla sincronizzazione di una scheda senza modifiche locali.
 
+Da Swagger Editor, **File → Import file** carica il documento nella bozza
+corrente. Se il file usa OpenAPI 3.1 la pagina passa subito all'editor 3.1.
+Il database cambia solo premendo **Salva**. Per conservare la bozza corrente
+e registrare il file come API separata usa **Nuova API → Importa YAML**.
+
 In **Moduli API → Informazioni API** modifica il riepilogo. In **Schemi** o
 negli schemi locali degli endpoint trovi tipi multipli (incluso null),
 vincoli, riferimenti, proprietà annidate e obbligatorie, elementi degli array,

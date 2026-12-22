@@ -1201,3 +1201,50 @@ test('3.1 preview, typed schema controls, release review and live MCP stay in sy
   assert.doesNotMatch(await page.locator('#documentation').innerText(), /Remote summary/);
   assert.equal(await page.locator('.try-out').count(), 0);
 });
+
+test('File > Import file switches from 3.0 to 3.1 before saving the active draft', async t => {
+  const { base, call, client } = await workspace(t);
+  const original = await call('read_openapi');
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(15000);
+  await page.goto(base);
+  await page.locator('#save:enabled').waitFor();
+  const imported = `openapi: 3.1.0
+info:
+  title: Imported catalog
+  version: '1'
+  summary: Live preview
+paths:
+  /catalog:
+    get:
+      summary: Read catalog
+      responses:
+        '200':
+          description: OK
+components:
+  schemas:
+    State:
+      type: string
+      const: ready
+      examples: [ready]
+`;
+  await page.getByText(/^File/).click();
+  const picker = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Import file', exact: true }).click();
+  await (await picker).setFiles({ name: 'catalog.yaml', mimeType: 'text/yaml', buffer: Buffer.from(imported) });
+  await page.getByText('OpenAPI 3.1.0 · Documento valido').waitFor();
+  await page.locator('#preview31 .opblock').filter({ hasText: 'Read catalog' }).waitFor();
+  assert.equal(await page.locator('.errors-wrapper').count(), 0);
+  assert.equal(await call('read_openapi'), original);
+  await page.locator('#visual').click();
+  await page.locator('#records').getByText('GET /catalog', { exact: true }).waitFor();
+  await page.locator('#closeForms').click();
+  await page.locator('#save').click();
+  await page.getByText('Salvato su disco').waitFor();
+  assert.equal(await call('read_openapi'), imported);
+  const edit = await revisionClient(client);
+  await edit('update_endpoint', { path: '/catalog', method: 'get', changes: { summary: 'Updated via MCP' } });
+  await page.locator('#preview31 .opblock').filter({ hasText: 'Updated via MCP' }).waitFor();
+});
