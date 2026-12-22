@@ -27,25 +27,54 @@ export async function renderPreview(root, spec) {
   });
 }
 
-export async function editor31(source) {
+// Only mount Swagger Editor's native menu. Validation and rendering stay on 3.1.
+function menu31(read, replace) {
+  const toolbar = window.SwaggerEditorBundle({
+    dom_id: '#menu31',
+    presets: [window.SwaggerEditorStandalonePreset],
+    layout: 'MenuLayout',
+    url: '', validatorUrl: null, queryConfigEnabled: false,
+    oas3GeneratorUrl: null, swagger2GeneratorUrl: null,
+    plugins: [() => ({
+      statePlugins: { spec: { wrapActions: { validateSpec: () => () => {} } } },
+      components: {
+        MenuLayout: ({ React, getComponent }) => React.createElement(getComponent('Topbar', true))
+      },
+      wrapComponents: {
+        Topbar: (Original, { React }) => props => React.createElement(Original, {
+          ...props,
+          specSelectors: { ...props.specSelectors, specStr: read },
+          specActions: { ...props.specActions, updateSpec: replace }
+        })
+      }
+    })]
+  });
+  // Insert needs the parsed tree. File and Edit read the exact Ace text above.
+  // Avoid persisting the draft through Swagger Editor's global localStorage key.
+  return spec => toolbar.specActions.updateJsonSpec(spec);
+}
+
+export async function editor31(source, savedText) {
   await script('/ace/ace.js');
   await script('/ace/mode-yaml.js');
   const root = document.getElementById('swagger-editor');
   root.className = 'split31';
-  root.innerHTML = '<div id="yaml31"></div><section><p id="validation31" role="status"></p><div id="preview31"></div></section>';
+  root.innerHTML = '<div id="menu31"></div><div id="yaml31"></div><section><p id="validation31" role="status"></p><div id="preview31"></div></section>';
   const ace = window.ace.edit('yaml31', { useWorker: false, mode: 'ace/mode/yaml', wrap: true, fontSize: 14, tabSize: 2 });
   const result = document.getElementById('validation31');
   const preview = document.getElementById('preview31');
-  let timer, sequence = 0, current = source;
+  let timer, menuText, sequence = 0, current = source;
   function refresh(text) {
     const id = ++sequence;
     clearTimeout(timer);
     result.textContent = 'Verifica OpenAPI…';
     timer = setTimeout(async () => {
       try {
+        const spec = parse(text);
+        syncMenu(spec ?? {});
+        menuText = text;
         const response = await fetch('/validate', { method: 'POST', body: text });
         if (!response.ok) throw Error(await response.text());
-        const spec = parse(text);
         if (sequence !== id) return;
         const container = document.createElement('div');
         preview.replaceChildren(container);
@@ -58,6 +87,16 @@ export async function editor31(source) {
       }
     }, 350);
   }
+  const syncMenu = menu31(() => current, (text, origin) => {
+    if (origin === 'insert' && menuText !== current) {
+      document.querySelector('output').textContent = 'Controlla lo YAML e riprova dopo la verifica.';
+      return;
+    }
+    if (origin !== 'insert' && text !== current && (!text || current !== savedText()) &&
+        !confirm('Sostituire il contenuto corrente dell’editor?')) return;
+    updateSpec(text);
+    document.querySelector('output').textContent = 'Modifiche da salvare nella bozza corrente';
+  });
   let loadingText = false;
   function updateSpec(text) {
     loadingText = true;
