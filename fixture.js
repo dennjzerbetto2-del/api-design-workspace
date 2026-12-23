@@ -16,6 +16,7 @@ export async function workspace(t) {
   await copyFile('sections.js', dir + '/sections.js');
   await copyFile('path-refs.js', dir + '/path-refs.js');
   await copyFile('catalog.js', dir + '/catalog.js');
+  await copyFile('permissions.js', dir + '/permissions.js');
   const catalog = new Catalog(dir + '/workspace.sqlite');
   t.after(() => catalog.db.close());
   const http = createApp(catalog).listen(0, '127.0.0.1');

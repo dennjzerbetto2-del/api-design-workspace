@@ -1424,3 +1424,47 @@ test('web API key login opens the editor and logout revokes the browser session'
   await page.getByLabel('API key').waitFor();
   assert.equal((await page.request.get(base + '/apis')).status(), 401);
 });
+
+test('GUI assigns and revokes namespace access while another user is connected', async t => {
+  const { createApp } = await import('./gui.js');
+  const { catalog } = await workspace(t);
+  await catalog.create('Ops/orders.yaml', catalog.read('openapi.yaml').yaml);
+  const server = createApp(catalog, {
+    WEB_AUTH: 'basic', WEB_ACCOUNTS: '{"admin":"owner","anna":"reader"}', RBAC_ADMINS: '["web:basic:admin"]'
+  }).listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await new Promise(resolve => server.once('listening', resolve));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const open = async (username, password) => {
+    const page = await browser.newPage({ httpCredentials: { username, password } });
+    page.setDefaultTimeout(15000);
+    await page.goto(base);
+    return page;
+  };
+  const owner = await open('admin','owner');
+  await owner.click('#roles');
+  await owner.selectOption('#roleSpace', 'Ops');
+  await owner.fill('#subject', 'web:basic:anna');
+  await owner.click('#roleForm .primary');
+  await owner.getByText(/web:basic:anna · Lettore/).waitFor();
+  const anna = await open('anna','reader');
+  await anna.getByText('web:basic:anna · Lettore').waitFor();
+  assert.equal(await anna.inputValue('#apiFile'), 'Ops/orders.yaml');
+  assert.equal(await anna.locator('#namespace option').count(), 1);
+  await anna.waitForSelector('#readerPreview .swagger-ui');
+  assert.ok(!await anna.isVisible('#swagger-editor'));
+  assert.ok(!await anna.isVisible('#save'));
+  assert.ok(!await anna.isVisible('#roles'));
+  await owner.click('#grants button');
+  await owner.selectOption('#role', 'editor');
+  await owner.click('#roleForm .primary');
+  await anna.waitForSelector('#save:visible');
+  await anna.click('#publication');
+  assert.ok(!await anna.isVisible('#publish'));
+  owner.once('dialog', dialog => dialog.accept());
+  await owner.getByRole('button', { name: 'Revoca' }).click();
+  await anna.getByText('web:basic:anna · Nessun accesso').waitFor();
+  assert.equal(await anna.locator('#apiFile option').count(), 0);
+});

@@ -1,9 +1,19 @@
-import { stringify } from 'yaml';
+import { stringify, parse } from 'yaml';
+import { renderPreview } from './preview.js';
 
 const byId = id => document.getElementById(id);
 export let selected = new URLSearchParams(location.search).get('api') || 'openapi.yaml';
 let api = '/apis/' + encodeURIComponent(selected);
 export let draft = api + '/draft';
+
+export async function refreshReader(text) {
+  if (byId('reader').hidden || byId('readerYaml').textContent === text) return;
+  byId('readerYaml').textContent = text;
+  const container = document.createElement('div');
+  byId('readerPreview').replaceChildren(container);
+  try { await renderPreview(container, parse(text)); }
+  catch { container.textContent = 'Anteprima non disponibile.'; }
+}
 
 export async function initWorkspace(identity, isDirty, getRevision, getText) {
   const selector = byId('apiFile');
@@ -25,6 +35,67 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
   let current = group(selected);
   let files = [];
   let spaces = [];
+  const roleDialog = byId('roleDialog');
+  const roleSpace = byId('roleSpace');
+  const roleStatus = byId('roleStatus');
+  const labels = { viewer: 'Lettore', editor: 'Editor', publisher: 'Pubblicatore', admin: 'Amministratore' };
+  let access;
+  const roleOf = key => Object.hasOwn(access.roles, key) ? access.roles[key] : null;
+  const writable = key => ['editor', 'publisher', 'admin'].includes(roleOf(key));
+  const admin = key => roleOf(key) === 'admin';
+  let roleRequest = 0;
+  async function grants(action = 'list', subject, role) {
+    const id = ++roleRequest;
+    const space = roleSpace.value;
+    roleStatus.textContent = '';
+    if (action === 'list') byId('grants').replaceChildren();
+    try {
+      const result = await fetch('/roles/' + action, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ space, subject, role })
+      });
+      if (!result.ok) throw Error(await result.text());
+      const data = await result.json();
+      if (id !== roleRequest || roleSpace.value !== space) return;
+      if (action !== 'list') {
+        byId('subject').value = '';
+        await refreshNames();
+        if (roleDialog.open) await grants();
+        return;
+      }
+      if (!data.grants.length) roleStatus.textContent = 'Nessun ruolo assegnato.';
+      for (const grant of data.grants) {
+        const row = document.createElement('li');
+        row.append(grant.subject + ' · ' + labels[grant.role] + ' ');
+        const edit = document.createElement('button');
+        edit.textContent = 'Modifica';
+        edit.onclick = () => {
+          byId('subject').value = grant.subject;
+          byId('role').value = grant.role;
+        };
+        const revoke = document.createElement('button');
+        revoke.textContent = 'Revoca';
+        revoke.onclick = () => {
+          if (confirm('Revocare il ruolo di ' + grant.subject + '?')) grants('revoke', grant.subject);
+        };
+        row.append(edit, revoke);
+        byId('grants').append(row);
+      }
+    } catch (error) { roleStatus.textContent = error.message; }
+  }
+  byId('roleForm').onsubmit = event => {
+    event.preventDefault();
+    grants('set', byId('subject').value.trim(), byId('role').value);
+  };
+  roleSpace.onchange = () => {
+    byId('roleForm').reset();
+    grants();
+  };
+  byId('roles').onclick = () => {
+    roleSpace.value = admin(current) ? current : roleSpace.options[0].value;
+    roleDialog.showModal();
+    roleSpace.onchange();
+  };
   let snapshot;
   let request = 0;
   const position = byId('menuPosition');
@@ -46,7 +117,7 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
 
   function renderTree() {
     const query = filter.value.trim().toLowerCase();
-    const groups = new Map(['', ...spaces.map(row => row.name)].map(key => [key, []]));
+    const groups = new Map(Object.keys(access.roles).map(key => [key, []]));
     for (const path of files) groups.get(group(path))?.push(path);
     const opened = new Set([...list.querySelectorAll('details[open]')].map(node => node.dataset.group));
     list.replaceChildren();
@@ -77,7 +148,7 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
       add.textContent = '+ Nuova API';
       add.setAttribute('aria-label', 'Nuova API in ' + title);
       add.onclick = () => openCreation(key);
-      folder.append(add);
+      if (writable(key)) folder.append(add);
       list.append(folder);
     }
     if (!list.childElementCount) list.textContent = 'Nessun risultato';
@@ -87,8 +158,9 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
     const row = spaces.find(space => space.name === managed.value);
     spaceName.value = row?.name || '';
     description.value = row?.description || '';
-    byId('addSpace').hidden = !!row;
-    byId('describeSpace').hidden = byId('renameSpace').hidden = byId('removeSpace').hidden = !row;
+    byId('addSpace').hidden = !!row || !access.global;
+    byId('describeSpace').hidden = !row;
+    byId('renameSpace').hidden = byId('removeSpace').hidden = !row || !access.global;
     byId('removeSpace').disabled = !!row?.count;
     status.textContent = '';
   }
@@ -116,11 +188,44 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
       window.history.replaceState(null, '', '?api=' + encodeURIComponent(path));
       if (releases.open) byId('releaseName').textContent = path;
     }
-    const groups = ['', ...spaces.map(row => row.name)];
+    access = data.access;
+    if (identity && !path) {
+      location.replace('/');
+      return;
+    }
+    if (!identity && files.length) {
+      location.replace('/?api=' + encodeURIComponent(files[0]));
+      return;
+    }
+    const groups = ['', ...spaces.map(row => row.name)].filter(name => roleOf(name));
+    if (!identity) current = groups[0] ?? '';
+    const admins = groups.filter(admin);
+    byId('identity').hidden = !access.enabled;
+    byId('identity').textContent = [access.principal || 'Anonimo', labels[roleOf(current)] || 'Nessun accesso'].join(' · ');
+    byId('roles').hidden = !access.enabled || !admins.length;
+    const chosen = roleSpace.value;
+    roleSpace.replaceChildren(...admins.map(key => new Option(key || 'Generale', key)));
+    if (admins.includes(chosen)) roleSpace.value = chosen;
+    else roleDialog.close();
+    for (const id of ['save', 'visual', 'design']) byId(id).hidden = !identity || !writable(current);
+    const reader = identity && roleOf(current) === 'viewer';
+    byId('swagger-editor').hidden = !!reader;
+    byId('reader').hidden = !reader;
+    if (reader) {
+      byId('designer').close();
+      byId('forms').close();
+      refreshReader(getText());
+    } else window.dispatchEvent(new Event('resize'));
+    byId('publication').hidden = !identity;
+    publish.hidden = !['publisher','admin'].includes(roleOf(current));
+    byId('newApi').hidden = !groups.some(writable);
+    byId('manageSpaces').hidden = !access.global && !admins.some(Boolean);
+    byId('moveApi').disabled = admins.length < 2;
+    if (!admins.length) dialog.close();
     const options = () => groups.map(key => new Option(key || 'Generale (senza namespace)', key));
     namespace.replaceChildren(...options());
     namespace.value = current;
-    byId('spaces').replaceChildren(...spaces.map(row => new Option(row.name, row.name)));
+    byId('spaces').replaceChildren(...spaces.filter(row => writable(row.name)).map(row => new Option(row.name, row.name)));
     selector.replaceChildren(...files.filter(name => group(name) === current)
       .map(name => new Option(basename(name), name)));
     selector.value = selected;
@@ -128,20 +233,20 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
     const previous = managed.value;
     const file = moving.value;
     const destination = target.value;
-    managed.replaceChildren(new Option('+ Nuovo namespace', ''),
-      ...spaces.map(row => new Option(row.name + ' · ' + row.count + ' API', row.name)));
+    managed.replaceChildren(...(access.global ? [new Option('+ Nuovo namespace', '')] : []),
+      ...spaces.filter(row => admin(row.name)).map(row => new Option(row.name + ' · ' + row.count + ' API', row.name)));
     if (spaces.some(row => row.name === previous)) managed.value = previous;
-    moving.replaceChildren(...files.map(name => new Option(name, name)));
+    moving.replaceChildren(...files.filter(name => admin(group(name))).map(name => new Option(name, name)));
     moving.value = files.includes(file) ? file : selected;
-    target.replaceChildren(...options());
+    target.replaceChildren(...options().filter(option => admin(option.value)));
     if (groups.includes(destination)) target.value = destination;
     if (dialog.open && previous && !managed.value) showDetails();
     byId('removeSpace').disabled = !!spaces.find(row => row.name === managed.value)?.count;
   }
   byId('manageSpaces').onclick = () => {
-    managed.value = current;
-    moving.value = selected;
-    target.value = current ? '' : spaces[0]?.name || '';
+    managed.value = admin(current) ? current : managed.options[0]?.value || '';
+    moving.value = admin(current) ? selected : moving.options[0]?.value || '';
+    target.value = [...target.options].find(option => option.value !== group(moving.value))?.value || '';
     showDetails();
     dialog.showModal();
   };
@@ -181,7 +286,7 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
     const next = files.find(name => group(name) === namespace.value);
     if (next && canLeave()) location.assign('?api=' + encodeURIComponent(next));
     else {
-      if (!next && canLeave()) {
+      if (!next && writable(namespace.value) && canLeave()) {
         destination.value = namespace.value;
         create.showModal();
       }
@@ -189,7 +294,7 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
     }
   };
   function canLeave() {
-    return !byId('save').disabled && (!isDirty() || confirm('Scartare le modifiche non salvate?'));
+    return !identity || !byId('save').disabled && (!isDirty() || confirm('Scartare le modifiche non salvate?'));
   }
   selector.onchange = () => {
     if (canLeave()) location.assign('?api=' + encodeURIComponent(selector.value));
@@ -200,7 +305,7 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
     destination.value = key;
     create.showModal();
   }
-  byId('newApi').onclick = () => openCreation(current);
+  byId('newApi').onclick = () => openCreation(writable(current) ? current : Object.keys(access.roles).find(writable));
   byId('importFile').onchange = event => {
     const file = event.target.files[0];
     if (file) byId('filename').value = file.name;

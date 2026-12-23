@@ -8,6 +8,10 @@
   body { display: flex; flex-direction: column; height: 100vh }
   header { background: #192432; padding: 8px 16px; color: white }
   button#save { padding: 7px 12px; background: #aeed87; border: 0; border-radius: 4px; font-weight: bold; margin-right: 12px }
+  #reader { flex:1; min-height:0; min-width:0; overflow:auto; padding:16px }
+  #reader pre { overflow:auto; background:#f3f7fa; padding:12px }
+  #reader summary { cursor:pointer; font:600 14px system-ui }
+  #swagger-editor[hidden], header [hidden] { display:none !important }
   #swagger-editor { flex: 1; min-height: 0; position: relative }
   .Pane2 { overflow-y: auto }
   header select, header .action, .workspace button, .workspace input { padding:7px 10px; border:1px solid #bacbd8; border-radius:6px; background:white; color:#20354b; font:600 13px system-ui }
@@ -24,6 +28,10 @@
   .workspace h2 { margin-top:0; overflow-wrap:anywhere }
   .workspace label, #versions { display:grid; gap:8px; margin:16px 0 }
   .workspace .primary { background:#126355; color:white }
+  #grants { padding:0; list-style:none; overflow-wrap:anywhere }
+  #grants li { padding:10px 0; border-top:1px solid #dae5ef }
+  #roleDialog select { padding:8px; max-width:100% }
+  #identity { overflow-wrap:anywhere }
   #spaceDialog select { padding:8px; max-width:100%; min-width:0 }
   #spaceDialog hr { border:0; border-top:1px solid #ccd7df; margin:22px 0 }
   .spaceActions { display:flex; flex-wrap:wrap; gap:8px }
@@ -81,6 +89,8 @@
   <button class="action" id="menuPosition">Menu a sinistra</button>
   <label>Namespace <select id="namespace"></select></label>
   <select id="apiFile" aria-label="API selezionata"></select>
+  <span id="identity" hidden></span>
+  <button class="action" id="roles" hidden>Ruoli e permessi</button>
   <button class="action" id="manageSpaces">Gestione namespace</button>
   <button class="action" id="newApi">Nuova API</button>
 </nav>
@@ -97,6 +107,23 @@
 <button class="action" id="logout" hidden>Esci</button>
 <output role="status">Caricamento…</output>
 </header>
+<dialog class="workspace" id="roleDialog" aria-labelledby="roleTitle">
+  <h2 id="roleTitle">Ruoli e permessi</h2>
+  <label>Namespace dei permessi<select id="roleSpace"></select></label>
+  <ul id="grants"></ul>
+  <p role="status" id="roleStatus"></p>
+  <form id="roleForm">
+    <label>Identità<input id="subject" required maxlength="512" placeholder="web:basic:anna"></label>
+    <label>Ruolo<select id="role">
+      <option value="viewer">Lettore · consulta</option>
+      <option value="editor">Editor · crea e modifica bozze</option>
+      <option value="publisher">Pubblicatore · modifica e pubblica</option>
+      <option value="admin">Amministratore · gestisce accessi e spostamenti</option>
+    </select></label>
+    <button class="primary">Assegna ruolo</button>
+    <button type="button" onclick="this.closest('dialog').close()">Chiudi</button>
+  </form>
+</dialog>
 <dialog class="workspace" id="spaceDialog" aria-labelledby="spaceTitle">
   <h2 id="spaceTitle">Gestione namespace</h2>
   <label>Namespace da gestire<select id="managedSpace"></select></label>
@@ -183,32 +210,41 @@
   </div>
   <footer><span>Applica le modifiche, poi salva la bozza.</span><button class="primary" id="apply">Applica all’editor</button></footer>
 </dialog>
+<section id="reader" hidden>
+  <details><summary>YAML in sola lettura</summary><pre id="readerYaml"></pre></details>
+  <div id="readerPreview"></div>
+</section>
 <div id="swagger-editor"></div>
 <script src="/swagger-editor-bundle.js"></script>
 <script src="/swagger-editor-standalone-preset.js"></script>
 <script type="module">
   import { parse } from 'yaml'
   import { editor31 } from '/preview.js'
-  import { initWorkspace, draft } from '/workspace-ui.js'
+  import { initWorkspace, draft, refreshReader } from '/workspace-ui.js'
   import { initForms } from '/forms.js'
   import { initDesigner } from '/designer.js'
   const save = document.querySelector('#save')
   const message = document.querySelector('output')
   const response = await fetch(draft).catch(() => null)
-  if (!response?.ok) {
-    message.textContent = 'Caricamento fallito. Ricarica la pagina.'
-    throw Error('Cannot load openapi.yaml')
-  }
-  if (response.headers.get('X-Workspace-Session')) {
+  let hasChanges = () => false
+  if (response?.headers.get('X-Workspace-Session')) {
     const logout = document.getElementById('logout')
     logout.hidden = false
     logout.onclick = async () => {
-      if (editor.specSelectors.specStr() !== source && !confirm('Scartare le modifiche non salvate?')) return
+      if (hasChanges() && !confirm('Scartare le modifiche non salvate?')) return
       const result = await fetch('/logout', { method: 'POST' }).catch(() => null)
       if (result?.ok || result?.status === 401) location.replace(response.headers.get('X-Workspace-Session') === 'openid' ? '/logged-out' : '/')
       else message.textContent = 'Uscita non riuscita. Riprova.'
     }
   }
+  if ([403, 404].includes(response?.status)) {
+    message.textContent = 'Nessuna bozza accessibile a questo indirizzo.'
+    await initWorkspace(null, hasChanges)
+  } else if (!response?.ok) {
+    message.textContent = 'Caricamento fallito. Ricarica la pagina.'
+  } else await startEditor()
+
+  async function startEditor() {
   let revision = response.headers.get('etag')
   let source = await response.text()
   // Swagger clears resolved references on edits but an already expanded
@@ -290,7 +326,8 @@
   message.textContent = sessionStorage.getItem('refreshed') === draft ? 'Aggiornato da disco' : ''
   sessionStorage.removeItem('refreshed')
   save.disabled = false
-  await initWorkspace(response.headers.get("X-Api-Id"), () => editor.specSelectors.specStr() !== source, () => revision, () => editor.specSelectors.specStr())
+  hasChanges = () => editor.specSelectors.specStr() !== source
+  await initWorkspace(response.headers.get("X-Api-Id"), hasChanges, () => revision, () => editor.specSelectors.specStr())
   save.onclick = async () => {
     const body = editor.specSelectors.specStr()
     save.disabled = true
@@ -344,6 +381,7 @@
       }
       editor.specActions.updateSpec(text)
       source = text
+      refreshReader(text)
       revision = next
       message.textContent = 'Aggiornato da disco'
     } catch {
@@ -353,5 +391,6 @@
     }
   }
   setTimeout(refresh, 2000)
+  }
 </script>
 </html>

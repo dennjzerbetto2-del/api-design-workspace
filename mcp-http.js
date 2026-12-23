@@ -1,3 +1,4 @@
+import { administrators } from './permissions.js';
 import express from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { originGuard, mcpAuth } from './auth.js';
@@ -5,10 +6,11 @@ import { createServer } from './server.js';
 import { openCatalog } from './catalog.js';
 
 export function mcpApp(catalog, env = process.env, resolver) {
+  administrators(env);
   const app = express();
   app.use(originGuard(env.MCP_ORIGIN), mcpAuth(env, resolver));
   app.post('/mcp', express.json({ limit: '7mb' }), async (req, res) => {
-    const server = createServer(catalog, env);
+    const server = createServer(catalog, env, req.principal);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => server.close());
     await server.connect(transport);

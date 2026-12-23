@@ -1,3 +1,4 @@
+import { scoped, administrators, roles } from './permissions.js';
 import { target as pathTarget, lookup, sharedRoutes } from './path-refs.js';
 import { locate, change } from './sections.js';
 import { parseDocument, isMap, stringify } from 'yaml';
@@ -7,7 +8,8 @@ import { validateContract } from './contract.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 
-export function createServer(catalog, env = process.env) {
+export function createServer(store, env = process.env, principal = 'stdio:local') {
+  const catalog = scoped(store, principal, administrators(env));
   const apiFile = z.string().regex(filename).optional().describe('Draft filename from list_apis, default openapi.yaml');
   const server = new McpServer({ name: 'api-design-workspace', version: '0.1.0' });
 
@@ -36,6 +38,20 @@ export function createServer(catalog, env = process.env) {
   }
 
   const space = z.string().regex(namespacePattern);
+  register('my_permissions', {
+    description: 'Current verified identity and visible namespace roles.', annotations: { readOnlyHint: true }
+  }, async () => jsonResult((await catalog.repository()).access));
+  const namespace = z.union([space, z.literal('')]).describe('Namespace or empty string for root');
+  const subject = z.string().min(1).max(512);
+  for (const [action, fields] of [
+    ['list', {}], ['set', { subject, role: z.enum(roles) }], ['revoke', { subject }]
+  ]) {
+    register(action + '_namespace_roles', {
+      description: action + ' namespace role assignments. Requires namespace administrator.',
+      inputSchema: { namespace, ...fields },
+      annotations: { readOnlyHint: action === 'list', destructiveHint: action !== 'list' }
+    }, async ({ namespace, ...args }) => jsonResult(await catalog.permissions(action, { space: namespace, ...args })));
+  }
   const description = z.string().max(500);
   register('list_namespaces', {
     description: 'List named namespaces including empty ones, descriptions and API counts.',

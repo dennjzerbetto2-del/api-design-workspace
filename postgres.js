@@ -1,3 +1,4 @@
+import { schema, checkStamp } from './permissions.js';
 import { Pool } from 'pg';
 import { readFileSync } from 'node:fs';
 import { defaultApi, filename, namespacePattern } from './catalog.js';
@@ -20,6 +21,7 @@ export class PostgresCatalog {
       await client.query('BEGIN');
       // Serialize catalog mutations across GUI and MCP, including version allocation.
       await client.query('SELECT pg_advisory_xact_lock(601273991)');
+      await this.verifyPermissions(this.permissionStamp, client);
       const result = await run(client);
       await client.query('COMMIT');
       return result;
@@ -33,6 +35,7 @@ export class PostgresCatalog {
   async init() {
     await this.write(async db => {
       await db.query(`
+        ${schema}
         CREATE TABLE IF NOT EXISTS namespaces(name text PRIMARY KEY, description text NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS drafts(id text PRIMARY KEY, path text UNIQUE NOT NULL, yaml text NOT NULL, tag text NOT NULL);
         CREATE TABLE IF NOT EXISTS releases(id text REFERENCES drafts(id), version integer NOT NULL,
@@ -49,6 +52,42 @@ export class PostgresCatalog {
     return this;
   }
 
+  async permissions(principal, activate) {
+    let stamp = (await this.pool.query('SELECT stamp FROM permission_state')).rows[0]?.stamp ?? null;
+    if (activate && !stamp) {
+      await this.write(db => db.query('INSERT INTO permission_state VALUES (1,$1) ON CONFLICT DO NOTHING', [crypto.randomUUID()]));
+      stamp = (await this.pool.query('SELECT stamp FROM permission_state')).rows[0].stamp;
+    }
+    const grants = principal && stamp ? (await this.pool.query('SELECT space,role FROM namespace_roles WHERE principal=$1', [principal])).rows : [];
+    return { stamp, grants };
+  }
+
+  async verifyPermissions(expected = this.permissionStamp, db = this.pool) {
+    if (expected !== undefined) checkStamp(expected, (await db.query('SELECT stamp FROM permission_state')).rows[0]?.stamp);
+  }
+
+  async publicationPath(id) {
+    return (await this.pool.query('SELECT path FROM drafts WHERE id=$1', [id])).rows[0]?.path;
+  }
+
+  async assignments(space) {
+    return (await this.pool.query('SELECT principal AS subject,role FROM namespace_roles WHERE space=$1 ORDER BY principal', [space])).rows;
+  }
+
+  async assign(space, principal, role) {
+    await this.write(async db => {
+      if (space && !(await db.query('SELECT 1 FROM namespaces WHERE name=$1', [space])).rowCount)
+        throw new SaveError(404, 'Namespace inesistente');
+      if (role) await db.query('INSERT INTO namespace_roles VALUES ($1,$2,$3) ON CONFLICT(space,principal) DO UPDATE SET role=excluded.role', [space, principal, role]);
+      else await db.query('DELETE FROM namespace_roles WHERE space=$1 AND principal=$2', [space, principal]);
+      await this.bumpPermissions(db);
+    });
+  }
+
+  async bumpPermissions(db) {
+    await db.query('UPDATE permission_state SET stamp=$1', [crypto.randomUUID()]);
+  }
+
   async defaultPath() {
     return (await this.pool.query('SELECT path FROM drafts WHERE path=$1 OR id=$1 ORDER BY (path=$1) DESC LIMIT 1', [defaultApi])).rows[0].path;
   }
@@ -62,6 +101,7 @@ export class PostgresCatalog {
   async manage(action, { name, description = '', newName, apiFile, destination }) {
     const valid = value => typeof value === 'string' && namespacePattern.test(value);
     return this.write(async db => {
+      await this.bumpPermissions(db);
       const exists = async key => (await db.query('SELECT 1 FROM namespaces WHERE name=$1', [key])).rowCount;
       if (action === 'move_api') {
         if (typeof apiFile !== 'string' || !filename.test(apiFile) || (destination !== '' && !valid(destination)))
@@ -86,12 +126,14 @@ export class PostgresCatalog {
         case 'rename_namespace':
           if (!valid(newName)) throw new SaveError(400, 'Nuovo nome non valido');
           if (await exists(newName)) throw new SaveError(409, 'Namespace già presente');
+          await db.query('UPDATE namespace_roles SET space=$2 WHERE space=$1', [name,newName]);
           await db.query('UPDATE namespaces SET name=$2 WHERE name=$1', [name,newName]);
           await db.query("UPDATE drafts SET path=$2 || substr(path,length($1)+1) WHERE starts_with(path,$1 || '/')", [name,newName]);
           return { name: newName };
         case 'delete_namespace':
           if ((await db.query("SELECT 1 FROM drafts WHERE starts_with(path,$1 || '/') LIMIT 1", [name])).rowCount)
             throw new SaveError(409, 'Namespace non vuoto');
+          await db.query('DELETE FROM namespace_roles WHERE space=$1', [name]);
           await db.query('DELETE FROM namespaces WHERE name=$1', [name]);
           break;
         default: throw new SaveError(400, 'Operazione non valida');
@@ -118,7 +160,7 @@ export class PostgresCatalog {
   async save(path, yaml, expected) {
     await validateContract(yaml);
     const tag = revision((await this.read(path)).id + '\0' + yaml);
-    if (!(await this.pool.query('UPDATE drafts SET yaml=$1,tag=$2 WHERE path=$3 AND tag=$4', [yaml,tag,path,expected])).rowCount) conflict();
+    if (!(await this.write(db => db.query('UPDATE drafts SET yaml=$1,tag=$2 WHERE path=$3 AND tag=$4', [yaml,tag,path,expected]))).rowCount) conflict();
     return tag;
   }
   async publish(path, expected) {
