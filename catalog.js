@@ -1,3 +1,4 @@
+import { revisionSchema, snapshot } from './revisions.js';
 import { auditSchema, auditInsert, changedSections } from './audit.js';
 import { schema, checkStamp, administrators } from './permissions.js';
 import { DatabaseSync } from 'node:sqlite';
@@ -38,6 +39,7 @@ export class Catalog {
           INSERT OR IGNORE INTO namespaces(name)
             SELECT substr(path,1,instr(path,'/')-1) FROM drafts WHERE instr(path,'/')>0`);
       }
+      this.db.exec(revisionSchema());
       if (!this.db.prepare('SELECT 1 FROM drafts WHERE name=?').get(defaultApi)) {
         this.insert(defaultApi, readFileSync(new URL('./openapi.yaml', import.meta.url), 'utf8'));
       }
@@ -180,11 +182,18 @@ export class Catalog {
     });
   }
 
+  snapshot(path) {
+    const [sql, params] = snapshot(path, this.auditEvent);
+    this.db.prepare(sql).run(...params);
+  }
+
   insert(path, yaml) {
     if (path.includes('/')) this.db.prepare('INSERT OR IGNORE INTO namespaces(name) VALUES (?)').run(path.split('/')[0]);
     const id = this.db.prepare('SELECT 1 FROM drafts WHERE name=?').get(path) ? crypto.randomUUID() : path;
-    return this.db.prepare('INSERT OR IGNORE INTO drafts(name,path,yaml,tag) VALUES (?, ?, ?, ?) RETURNING tag')
+    const tag = this.db.prepare('INSERT OR IGNORE INTO drafts(name,path,yaml,tag) VALUES (?, ?, ?, ?) RETURNING tag')
       .get(id, path, yaml, revision(id + '\0' + yaml))?.tag;
+    if (tag) this.snapshot(path);
+    return tag;
   }
 
   async create(name, yaml) {
@@ -205,11 +214,15 @@ export class Catalog {
     await validateContract(yaml);
     const previous = this.read(name);
     if (this.auditEvent) this.auditEvent.details = {
-      previous: previous.tag.slice(1,-1), changes: changedSections(previous.yaml, yaml)
+      ...this.auditEvent.details, previous: previous.tag.slice(1,-1), changes: changedSections(previous.yaml, yaml)
     };
     const tag = revision(previous.id + '\0' + yaml);
-    const result = this.transaction(() => this.db.prepare('UPDATE drafts SET yaml=?, tag=? WHERE path=? AND tag=?')
-      .run(yaml, tag, name, expected));
+    const result = this.transaction(() => {
+      const row = this.db.prepare('UPDATE drafts SET yaml=?, tag=? WHERE path=? AND tag=?')
+        .run(yaml, tag, name, expected);
+      if (row.changes) this.snapshot(name);
+      return row;
+    });
     if (!result.changes) throw new SaveError(412, 'Revision conflict. Read the draft again.');
     return tag;
   }

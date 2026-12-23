@@ -1,3 +1,4 @@
+import { listRevisions, readRevision, compareRevisions } from './revisions.js';
 import { toolContext, auditPage } from './audit.js';
 import { identityAction, managed, active } from './identities.js';
 import { SaveError } from './contract.js';
@@ -111,6 +112,49 @@ export function scoped(store, principal, admins, generation, channel = 'GUI') {
     },
     read: file('read', 'viewer'), history: file('history', 'viewer'), release: file('release', 'viewer'),
     create: file('create', 'editor'), save: file('save', 'editor'), publish: file('publish', 'publisher'),
+    revisions(path, before, limit) {
+      return run(async ({ db, requireRole }) => {
+        requireRole(group(path));
+        return listRevisions(db, await db.read(path), before, limit);
+      });
+    },
+    revision(path, number) {
+      return run(async ({ db, requireRole }) => {
+        const space = group(path);
+        requireRole(space);
+        const draft = await db.read(path);
+        const row = await readRevision(db, draft, number);
+        track(db, 'read_revision', { path, space, readId: draft.id, readTag: '"' + row.revision + '"', details: { number } });
+        await db.recordRead();
+        return row;
+      });
+    },
+    compare(path, from, to) {
+      return run(async ({ db, requireRole }) => {
+        const space = group(path);
+        requireRole(space);
+        const draft = await db.read(path);
+        const left = await readRevision(db, draft, from);
+        const right = await readRevision(db, draft, to);
+        const result = compareRevisions(left, right);
+        track(db, 'compare_revisions', { path, space, readId: draft.id, readTag: '"' + right.revision + '"', details: { fromRevision: from, toRevision: to } });
+        await db.recordRead();
+        return result;
+      });
+    },
+    restore(path, number, expected) {
+      return run(async ({ db, requireRole }) => {
+        const space = group(path);
+        requireRole(space, 'editor');
+        const draft = await db.read(path);
+        if (draft.tag !== expected) throw new SaveError(412, 'Bozza modificata. Ricarica prima di ripristinare.');
+        const row = await readRevision(db, draft, number);
+        if (row.yaml === draft.yaml) throw new SaveError(409, 'Il contenuto è già quello della bozza.');
+        track(db, 'restore_revision', { path, space, details: { restoredFrom: number } });
+        const tag = await db.save(path, row.yaml, expected);
+        return { apiFile: path, restoredFrom: number, revision: tag.slice(1,-1) };
+      }, false);
+    },
     published(id, version, docs = false) {
       return run(async ({ db, requireRole }) => {
         const path = await db.publicationPath(id);

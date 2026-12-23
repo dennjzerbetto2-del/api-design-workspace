@@ -356,6 +356,53 @@ Le sezioni facoltative si attivano con la relativa casella. In **Altri campi
 JSON Schema** puoi modificare anche parole chiave e altre estensioni con
 i controlli per oggetti, liste e valori tipizzati.
 
+### Revisioni delle bozze YAML
+
+**Revisioni** apre lo storico del file selezionato. Ogni creazione,
+importazione o salvataggio che modifica il testo produce una copia integrale
+numerata, inclusi commenti e formattazione. Sono indicati data, identità,
+canale e operazione quando disponibili. Il numero di revisione è progressivo
+per API e indipendente da `info.version` e dalle pubblicazioni.
+
+1. Scegli la revisione di partenza e quella di destinazione. Il confronto
+   evidenzia righe rimosse e aggiunte e riepiloga le sezioni OpenAPI cambiate.
+   Per differenze molto estese possono apparire i due testi completi.
+2. **Visualizza YAML** mostra il testo integrale della prima revisione.
+   **Carica precedenti** estende l'elenco di entrambi i selettori.
+3. **Ripristina** applica la prima revisione come nuova bozza dopo conferma
+   e validazione. Le revisioni intermedie restano disponibili. Le versioni
+   pubblicate e i loro URL rimangono invariati. In presenza di modifiche
+   locali salva prima la bozza. Se un altro utente ha salvato nel frattempo,
+   chiudi lo storico e controlla la bozza aggiornata prima di riprovare.
+
+Ogni lettore autorizzato può consultare e confrontare lo storico. Il
+ripristino richiede almeno il ruolo Editor. Lo storico segue l'API anche
+quando cambia namespace e diventa accessibile ai lettori della destinazione.
+Il registro attività riporta i numeri delle revisioni consultate, confrontate
+o ripristinate. Le copie YAML complete risiedono nella tabella separata
+`draft_revisions` senza scadenza automatica. Evita segreti nelle specifiche
+e includi lo storico nella pianificazione di spazio e backup.
+
+Al primo avvio, SQLite e PostgreSQL recuperano per ogni file le pubblicazioni
+esistenti in ordine di versione (`legacy_release`) e la bozza corrente se
+differente dall'ultima pubblicazione (`baseline`). Per la baseline viene
+indicata la data di acquisizione. Le vecchie bozze non pubblicate già
+sovrascritte non sono recuperabili dal registro attività.
+
+| Strumento MCP | Argomenti | Risultato |
+|---|---|---|
+| `list_revisions` | `apiFile`, facoltativi `before` e `limit` | Revisioni dalla più recente e cursore `next` da passare come `before`. Limite predefinito 50, massimo 100 |
+| `read_revision` | `apiFile`, `number` | YAML originale in `content[0].text` |
+| `compare_revisions` | `apiFile`, `from`, `to` | Riepilogo `changes` e blocchi di testo `same`, `added`, `removed` |
+| `restore_revision` | `apiFile`, `number`, `revision` | Nuova bozza e identificatore di contenuto |
+
+Per ripristinare ad esempio r2 di `Ops/orders.yaml`, verifica il confronto,
+poi chiama `read_openapi` sulla bozza corrente. Passa a `restore_revision`
+il percorso esplicito, `number` uguale a 2 e il valore di
+`structuredContent.revision` appena letto. A parità di contenuto questo
+identificatore si ripete, mentre il numero identifica la singola revisione.
+Il ripristino di un testo già identico alla bozza viene rifiutato.
+
 ### Pubblicazione
 
 Apri **Pubblicazione** e scegli **Pubblica versione** per fissare una copia

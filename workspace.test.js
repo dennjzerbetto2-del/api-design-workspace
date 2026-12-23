@@ -561,6 +561,8 @@ test('legacy SQLite paths migrate once and retain releases after restart', t => 
   assert.equal(next.published('Ops/x.yaml', 1), 'snapshot');
   assert.equal(next.release('New/x.yaml', 1), 'snapshot');
   assert.equal(next.read('New/x.yaml').yaml, 'current');
+  assert.deepEqual(next.db.prepare("SELECT yaml FROM draft_revisions WHERE api_id='Ops/x.yaml' ORDER BY seq")
+    .all().map(row => row.yaml), ['snapshot','current']);
 });
 
 test('stdio respects persisted root grants and revocation without restarting', async t => {
@@ -633,4 +635,54 @@ test('audit tracks stable API history, filters, pagination, rollback and immutab
   const failed = await client.callTool({ name: 'create_api', arguments: { apiFile: 'rollback.yaml' } });
   assert.ok(failed.isError);
   assert.ok(!catalog.list().includes('rollback.yaml'));
+});
+
+test('draft revisions preserve YAML, follow moves and restore atomically without republishing', async t => {
+  const { base, catalog, client } = await workspace(t);
+  let apiFile = 'Ops/projects.yaml';
+  const invoke = async (name, args = {}, reject = false) => {
+    const result = await client.callTool({ name, arguments: { apiFile, ...args } });
+    assert.equal(!!result.isError, reject, result.content[0].text);
+    return result;
+  };
+  const data = async (name, args) => (await invoke(name,args)).structuredContent;
+  const yaml = '# original\n' + catalog.read('openapi.yaml').yaml;
+  const first = await data('import_api', { yaml });
+  const second = await data('update_endpoint', { revision: first.revision, path: '/projects',
+    method: 'get', changes: { summary: 'Updated summary' } });
+  const published = await data('publish_api', { revision: second.revision });
+  const changed = (await invoke('read_openapi')).content[0].text;
+  await data('save_openapi', { revision: second.revision, yaml: changed });
+  const diff = await data('compare_revisions', { from: 1, to: 2 });
+  assert.match(diff.changes.join(' '), /projects/);
+  assert.equal(diff.blocks.filter(b => b.type !== 'added').map(b => b.text).join(''), yaml);
+  assert.equal(diff.blocks.filter(b => b.type !== 'removed').map(b => b.text).join(''), changed);
+  assert.equal((await data('list_revisions')).revisions.length, 2);
+  await invoke('restore_revision', { number: 1, revision: first.revision }, true);
+  await invoke('restore_revision', { number: 2, revision: second.revision }, true);
+  await invoke('read_revision', { number: 99 }, true);
+  await data('move_api', { destination: '' });
+  const prior = apiFile;
+  apiFile = 'projects.yaml';
+  const restored = await data('restore_revision', { number: 1, revision: second.revision });
+  assert.equal(restored.revision, first.revision);
+  assert.equal(catalog.read(apiFile).yaml, yaml);
+  assert.equal((await invoke('read_revision', { number: 2 })).content[0].text, changed);
+  assert.equal(await (await fetch(base + new URL(published.url).pathname)).text(), changed);
+  assert.equal((await data('list_versions')).versions.length, 1);
+  const page = await data('list_revisions', { limit: 1 });
+  assert.equal(page.revisions[0].number, 3);
+  assert.equal(page.revisions[0].restoredFrom, 1);
+  assert.equal(page.revisions[0].actor, 'stdio:local');
+  assert.deepEqual((await data('list_revisions', { before: page.next })).revisions.map(r => r.number), [2,1]);
+  assert.throws(() => catalog.db.exec('DELETE FROM draft_revisions'), /Immutable revision/);
+  assert.throws(() => catalog.db.exec("UPDATE draft_revisions SET yaml='bad'"), /Immutable revision/);
+  await data('create_api', { apiFile: prior });
+  assert.equal((await data('list_revisions', { apiFile: prior })).revisions.length, 1);
+  const log = (await data('list_audit_log')).events.find(e => e.action === 'restore_revision');
+  assert.equal(log.details.restoredFrom, 1);
+  catalog.db.exec("CREATE TRIGGER broken_snapshot BEFORE INSERT ON draft_revisions BEGIN SELECT RAISE(ABORT, 'no snapshot'); END");
+  await invoke('restore_revision', { number: 2, revision: restored.revision }, true);
+  assert.equal(catalog.read(apiFile).yaml, yaml);
+  assert.equal((await data('list_revisions')).revisions.length, 3);
 });
