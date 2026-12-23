@@ -3,3 +3,7 @@ openapi.yaml.lock
 
 *.sqlite*
 .fixture-*/
+
+.env
+.env.*
+!.env.example

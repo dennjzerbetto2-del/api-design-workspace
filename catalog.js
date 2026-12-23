@@ -174,3 +174,14 @@ export class Catalog {
     return row.yaml;
   }
 }
+
+export async function openCatalog(env = process.env) {
+  switch (env.DB_DRIVER ?? 'sqlite') {
+    case 'sqlite': return new Catalog(env.SQLITE_PATH);
+    case 'postgres': {
+      const { PostgresCatalog } = await import('./postgres.js');
+      return new PostgresCatalog(env.DATABASE_URL).init();
+    }
+    default: throw Error('DB_DRIVER deve essere sqlite o postgres');
+  }
+}

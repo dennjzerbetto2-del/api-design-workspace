@@ -1,0 +1,162 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { generateKeyPair, SignJWT, exportJWK } from 'jose';
+import * as oidc from 'openid-client';
+import { Catalog, openCatalog } from './catalog.js';
+import { createApp } from './gui.js';
+import { mcpApp } from './mcp-http.js';
+
+function local(t) {
+  const db = new Catalog(':memory:');
+  t.after(() => db.db.close());
+  return db;
+}
+async function serve(t, app) {
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  return 'http://127.0.0.1:' + server.address().port;
+}
+async function connect(t, base, headers) {
+  const client = new Client({ name: 'integration', version: '1' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), { requestInit: { headers } }));
+  t.after(() => client.close());
+  return async (name, args = {}) => {
+    const result = await client.callTool({ name, arguments: args });
+    assert.ok(!result.isError, result.content[0].text);
+    return result;
+  };
+}
+const basic = { authorization: 'Basic ' + Buffer.from('alice:example').toString('base64') };
+const key = { 'x-api-key': 'test-only' };
+
+test('incomplete configuration fails closed, web Basic guards private and published assets', async t => {
+  const db = local(t);
+  assert.throws(() => mcpApp(db, {}));
+  assert.throws(() => mcpApp(db, { MCP_AUTH: 'none' }));
+  assert.throws(() => createApp(db, { WEB_AUTH: 'apikey' }));
+  await assert.rejects(openCatalog({ DB_DRIVER: 'invalid' }));
+  await assert.rejects(openCatalog({ DB_DRIVER: 'postgres' }));
+  const base = await serve(t, createApp(db, { WEB_AUTH: 'basic', WEB_USER: 'alice', WEB_PASSWORD: 'example' }));
+  for (const path of ['/', '/apis', '/openapi.yaml', '/docs/openapi.yaml/1', '/published/openapi.yaml/1.yaml', '/workspace-ui.js']) {
+    assert.equal((await fetch(base + path)).status, 401);
+  }
+  assert.equal((await fetch(base + '/apis', { headers: key })).status, 401);
+  assert.equal((await fetch(base + '/apis', { headers: basic })).status, 200);
+});
+
+test('API key form creates a revocable session and supports direct web headers', async t => {
+  const base = await serve(t, createApp(local(t), { WEB_AUTH: 'apikey', WEB_API_KEY: 'test-only' }));
+  const form = await fetch(base + '/?api=openapi.yaml', { headers: { accept: 'text/html' } });
+  assert.match(await form.text(), /type="password"/);
+  const post = (path, cookie, value) => fetch(base + path, { method: 'POST', redirect: 'manual',
+    headers: { origin: base, cookie }, body: new URLSearchParams({ key: value }) });
+  const first = form.headers.get('set-cookie').split(';')[0];
+  assert.equal((await post('/login', first, 'wrong')).status, 401);
+  const login = await post('/login', first, 'test-only');
+  assert.equal(login.headers.get('location'), '/?api=openapi.yaml');
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  assert.notEqual(cookie, first);
+  const list = async headers => (await fetch(base + '/apis', { headers })).status;
+  assert.equal(await list({ cookie }), 200);
+  assert.equal(await list(key), 200);
+  await post('/logout', cookie, '');
+  assert.equal(await list({ cookie }), 401);
+});
+
+test('MCP HTTP supports Basic and API key independently and rejects cross-origin requests', async t => {
+  for (const [env, headers] of [
+    [{ MCP_AUTH: 'basic', MCP_USER: 'alice', MCP_PASSWORD: 'example' }, basic],
+    [{ MCP_AUTH: 'apikey', MCP_API_KEY: 'test-only' }, key]
+  ]) {
+    const base = await serve(t, mcpApp(local(t), env));
+    assert.equal((await fetch(base + '/mcp', { method: 'POST' })).status, 401);
+    assert.equal((await fetch(base + '/mcp', { method: 'POST', headers: { 'x-api-key': 'wrong', authorization: 'Basic QQ==' } })).status, 401);
+    assert.equal((await fetch(base + '/mcp', { method: 'POST', headers: { ...headers, origin: 'https://other.invalid' } })).status, 403);
+    const call = await connect(t, base, headers);
+    assert.match((await call('read_openapi')).content[0].text, /Workspace Catalog/);
+  }
+});
+
+const issuer = 'https://identity.example';
+const sign = (privateKey, claims) => new SignJWT({ iss: issuer, sub: 'user', aud: 'workspace', scope: 'mcp',
+  exp: Math.floor(Date.now()/1000) + 600, ...claims }).setProtectedHeader({ alg: 'RS256' }).setIssuedAt().sign(privateKey);
+
+test('MCP checks JWT signature, issuer, expiration, audience and scope', async t => {
+  const { privateKey, publicKey } = await generateKeyPair('RS256');
+  const base = await serve(t, mcpApp(local(t), {
+    MCP_AUTH: 'openid', MCP_OIDC_ISSUER: issuer, MCP_OIDC_AUDIENCE: 'workspace'
+  }, async () => publicKey));
+  for (const claims of [{ exp: 1 }, { aud: 'web' }, { iss: 'other' }, { scope: 'openid' }]) {
+    const authorization = 'Bearer ' + await sign(privateKey, claims);
+    assert.equal((await fetch(base + '/mcp', { method: 'POST', headers: { authorization } })).status, 401);
+  }
+  const bad = await sign((await generateKeyPair('RS256')).privateKey, {});
+  assert.equal((await fetch(base + '/mcp', { method: 'POST', headers: { authorization: 'Bearer ' + bad } })).status, 401);
+  const call = await connect(t, base, { authorization: 'Bearer ' + await sign(privateKey, {}) });
+  assert.match((await call('list_apis')).content[0].text, /openapi.yaml/);
+});
+
+test('web OIDC authorization code with PKCE, state, signed ID token and nonce', async t => {
+  const { privateKey, publicKey } = await generateKeyPair('RS256');
+  const config = new oidc.Configuration({ issuer, authorization_endpoint: issuer + '/authorize',
+    token_endpoint: issuer + '/token', jwks_uri: issuer + '/keys' }, 'web', 'test-secret');
+  oidc.enableNonRepudiationChecks(config);
+  let params;
+  config[oidc.customFetch] = async (url, options) => {
+    if (String(url).endsWith('/keys')) return Response.json({ keys: [await exportJWK(publicKey)] });
+    const body = new URLSearchParams(options.body);
+    assert.equal(await oidc.calculatePKCECodeChallenge(body.get('code_verifier')), params.get('code_challenge'));
+    return Response.json({ token_type: 'Bearer', access_token: 'test',
+      id_token: await sign(privateKey, { aud: 'web', nonce: params.get('nonce') }) });
+  };
+  const base = await serve(t, createApp(local(t), { WEB_AUTH: 'openid', WEB_OIDC_ISSUER: issuer,
+    WEB_OIDC_CLIENT_ID: 'web', WEB_OIDC_CLIENT_SECRET: 'test-secret' }, config));
+  for (const valid of [false, true]) {
+    const start = await fetch(base + '/', { redirect: 'manual', headers: { accept: 'text/html' } });
+    params = new URL(start.headers.get('location')).searchParams;
+    const cookie = start.headers.get('set-cookie').split(';')[0];
+    const callback = await fetch(base + '/auth/callback?code=ok&state=' + (valid ? params.get('state') : 'bad'),
+      { redirect: 'manual', headers: { cookie } });
+    assert.equal(callback.status, valid ? 303 : 401);
+    if (valid) assert.equal((await fetch(base + '/apis', { headers: {
+      cookie: callback.headers.get('set-cookie').split(';')[0] } })).status, 200);
+  }
+});
+
+test('PostgreSQL shares revisions, namespaces and immutable publications across web and MCP', {
+  skip: !process.env.TEST_DATABASE_URL
+}, async t => {
+  const env = { DB_DRIVER: 'postgres', DATABASE_URL: process.env.TEST_DATABASE_URL };
+  const db = await openCatalog(env);
+  t.after(() => db.pool.end());
+  const second = await openCatalog(env);
+  t.after(() => second.pool.end());
+  const base = await serve(t, createApp(db, { WEB_AUTH: 'basic', WEB_USER: 'alice', WEB_PASSWORD: 'example' }));
+  const mcp = await serve(t, mcpApp(second, { MCP_AUTH: 'apikey', MCP_API_KEY: 'test-only', WEB_ORIGIN: base }));
+  const call = await connect(t, mcp, key);
+  const name = 'Test_' + crypto.randomUUID();
+  const apiFile = name + '/orders.yaml';
+  const original = (await call('create_api', { apiFile, title: 'First' })).structuredContent;
+  const url = base + '/apis/' + encodeURIComponent(apiFile) + '/draft';
+  const draft = await fetch(url, { headers: basic });
+  const headers = { ...basic, origin: base, 'if-match': draft.headers.get('etag') };
+  const body = (await draft.text()).replace('First','Edited');
+  assert.equal((await fetch(url, { method: 'PUT', headers, body })).status, 204);
+  assert.equal((await fetch(url, { method: 'PUT', headers, body })).status, 412);
+  const saved = await call('read_openapi', { apiFile });
+  assert.notEqual(saved.structuredContent.revision, original.revision);
+  assert.equal(saved.content[0].text, body);
+  const release = (await call('publish_api', { apiFile, ...saved.structuredContent })).structuredContent;
+  await call('rename_namespace', { name, newName: name + 'New' });
+  await call('create_namespace', { name });
+  await call('move_api', { apiFile: name + 'New/orders.yaml', destination: name });
+  await call('delete_namespace', { name: name + 'New' });
+  assert.equal((await db.namespaces()).find(row => row.name === name).count, 1);
+  assert.equal((await db.history(apiFile))[0].version, 1);
+  assert.equal(await (await fetch(release.url, { headers: basic })).text(), body);
+  await assert.rejects(db.pool.query('UPDATE releases SET yaml=$1 WHERE id=$2', ['bad',apiFile]), /Immutable/);
+});

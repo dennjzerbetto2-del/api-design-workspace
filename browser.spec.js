@@ -1403,3 +1403,24 @@ test('repository switches layouts and browses multiple files in a namespace', as
   assert.equal(await page.locator('#apiFile option').count(), 2);
   assert.ok(!await page.isVisible('#fileList'));
 });
+
+test('web API key login opens the editor and logout revokes the browser session', async t => {
+  const { createApp } = await import('./gui.js');
+  const { catalog } = await workspace(t);
+  const server = createApp(catalog, { WEB_AUTH: 'apikey', WEB_API_KEY: 'test-only' }).listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await new Promise(resolve => server.once('listening', resolve));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  await page.goto(base);
+  await page.getByLabel('API key').fill('test-only');
+  await page.getByRole('button', { name: 'Accedi' }).click();
+  await page.getByRole('heading', { name: /Workspace Catalog/ }).waitFor();
+  assert.equal((await page.request.get(base + '/apis')).status(), 200);
+  await page.click('#logout');
+  await page.getByLabel('API key').waitFor();
+  assert.equal((await page.request.get(base + '/apis')).status(), 401);
+});
