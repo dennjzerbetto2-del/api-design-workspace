@@ -44,6 +44,33 @@
   #report summary { cursor:pointer; padding:8px 0; font-weight:600 }
   #versions div { display:flex; gap:20px; flex-wrap:wrap }
   @media(max-width:740px){ .split31 { grid-template-columns:100%; grid-template-rows:auto minmax(0,45fr) minmax(0,55fr) } }
+  #repositoryTree { display:none }
+  #menuPosition { font:600 12px system-ui; padding:6px; cursor:pointer }
+  body.sidebar { flex-direction:row }
+  body.sidebar > header { box-sizing:border-box; width:clamp(235px,22vw,320px); flex:none; padding:16px;
+    background:#f7fafc; color:#183449; border-right:1px solid #ccd9e4; overflow:auto;
+    flex-flow:column nowrap; align-items:stretch; justify-content:flex-start; gap:14px }
+  body.sidebar #swagger-editor { min-width:0 }
+  .sidebar header nav { display:grid; grid-template-columns:1fr 1fr; gap:8px }
+  .sidebar header nav:first-child { grid-template-columns:100% }
+  .sidebar header nav:first-child > label, .sidebar #apiFile { display:none }
+  .sidebar header strong { font-size:17px }
+  .sidebar header nav button { white-space:normal; padding:8px 4px; max-width:100% }
+  .sidebar header #save, .sidebar #publication { grid-column:1/-1 }
+  .sidebar header #save { max-width:100%; overflow-wrap:anywhere; white-space:normal; background:#126355; color:white }
+  .sidebar #repositoryTree { display:flex; flex-direction:column; flex:1 0 170px; min-height:0; gap:10px }
+  #fileFilter { font:14px system-ui; border:1px solid #bacbd8; border-radius:6px; padding:9px; width:100% }
+  #fileList { overflow:auto; flex:1 }
+  #fileList summary { cursor:pointer; padding:9px 5px; font-weight:650; overflow-wrap:anywhere }
+  #fileList small { float:right; border-radius:10px; padding:1px 7px; background:#e4ecf2 }
+  #fileList button { display:block; width:100%; padding:8px 8px 8px 20px; text-align:left; border:none;
+    border-radius:5px; background:transparent; color:#425871; font:13px system-ui; overflow-wrap:anywhere; cursor:pointer }
+  #fileList button:hover { background:#e4ecf2 }
+  #fileList [aria-current=page] { background:#d4ecff; color:#084b7d; font-weight:650 }
+  @media(max-width:680px) {
+    body.sidebar { flex-direction:column }
+    body.sidebar > header { width:100%; max-height:40vh }
+  }
 </style>
 <link rel="stylesheet" href="/designer.css">
 <script type="importmap">{"imports":{"yaml":"/yaml/index.js"}}</script>
@@ -51,11 +78,16 @@
 <header>
 <nav aria-label="Repository">
   <strong>Repository API</strong>
+  <button class="action" id="menuPosition">Menu a sinistra</button>
   <label>Namespace <select id="namespace"></select></label>
   <select id="apiFile" aria-label="API selezionata"></select>
   <button class="action" id="manageSpaces">Gestione namespace</button>
   <button class="action" id="newApi">Nuova API</button>
 </nav>
+<section id="repositoryTree" aria-label="File per namespace">
+  <input id="fileFilter" type="search" aria-label="Cerca namespace o file" placeholder="Cerca namespace o file…">
+  <div id="fileList"></div>
+</section>
 <nav aria-label="Bozza">
   <button id="visual" disabled>Moduli API</button>
   <button id="design" disabled>Struttura API</button>

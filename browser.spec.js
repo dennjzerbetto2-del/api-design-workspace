@@ -1369,3 +1369,37 @@ test('manage empty namespaces and follow the active draft across GUI and MCP mov
   await page.waitForSelector('#managedSpace option[value="Ops2"]', { state: 'detached' });
   assert.deepEqual(JSON.parse(await call('list_namespaces')).namespaces, []);
 });
+
+test('repository switches layouts and browses multiple files in a namespace', async t => {
+  const { base, client } = await workspace(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  await page.goto(base);
+  await page.waitForSelector('#apiFile option', { state: 'attached' });
+  await page.click('#menuPosition');
+  for (const apiFile of ['Ops/a.yaml', 'Ops/b.yml']) {
+    await client.callTool({ name: 'create_api', arguments: { apiFile } });
+  }
+  await page.fill('#fileFilter', 'b.yml');
+  await page.getByRole('button', { name: 'b.yml', exact: true }).click();
+  await page.waitForURL(/Ops%2Fb.yml/);
+  await page.waitForSelector('#fileList [aria-current=page]');
+  assert.equal(await page.textContent('#fileList [aria-current=page]'), 'b.yml');
+  assert.ok(await page.isVisible('#fileList button[title="Ops/a.yaml"]'));
+  const box = await page.locator('#swagger-editor').boundingBox();
+  assert.ok(box.x >= 230 && box.width > 600);
+  await page.getByRole('button', { name: 'Nuova API in Ops' }).click();
+  assert.equal(await page.inputValue('#destination'), 'Ops');
+  await page.keyboard.press('Escape');
+  await page.click('#fileList button[title="Ops/a.yaml"]');
+  await page.waitForURL(/Ops%2Fa.yaml/);
+  await page.waitForSelector('#fileList [aria-current=page]');
+  await page.click('#menuPosition');
+  await page.reload();
+  await page.waitForSelector('#apiFile option', { state: 'attached' });
+  assert.equal(await page.inputValue('#apiFile'), 'Ops/a.yaml');
+  assert.equal(await page.locator('#apiFile option').count(), 2);
+  assert.ok(!await page.isVisible('#fileList'));
+});

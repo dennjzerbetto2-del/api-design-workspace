@@ -20,6 +20,13 @@ escluso da Git. Con entrambi i processi fermi, copialo per fare un backup.
 
 ### Repository e namespace
 
+Ogni namespace può contenere più file YAML. **Menu a sinistra** mostra i
+namespace espandibili con il conteggio dei file e la bozza attiva evidenziata.
+Cerca per nome del gruppo o del file e usa **+ Nuova API** nel gruppo per
+precompilare la destinazione. **Menu in alto** ripristina i due selettori.
+La posizione viene ricordata nel browser. Su schermi fino a 680 px l'albero
+si dispone sopra l'editor per mantenere leggibile il codice.
+
 Nel menu **Repository API** scegli prima il namespace e poi il file. Cambiando
 namespace si apre il primo file in ordine alfabetico. Le bozze preesistenti
 restano in **Generale (senza namespace)** e conservano gli URL pubblicati.

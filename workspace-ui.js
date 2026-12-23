@@ -27,6 +27,62 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
   let spaces = [];
   let snapshot;
   let request = 0;
+  const position = byId('menuPosition');
+  const filter = byId('fileFilter');
+  const list = byId('fileList');
+  function layout(left) {
+    document.body.classList.toggle('sidebar', left);
+    position.textContent = left ? 'Menu in alto' : 'Menu a sinistra';
+    window.dispatchEvent(new Event('resize'));
+  }
+  position.onclick = () => {
+    const left = !document.body.classList.contains('sidebar');
+    layout(left);
+    try { localStorage.setItem('repositoryLayout', left ? 'left' : 'top'); }
+    catch { /* Storage may be disabled. */ }
+  };
+  try { layout(localStorage.getItem('repositoryLayout') === 'left'); }
+  catch { layout(false); }
+
+  function renderTree() {
+    const query = filter.value.trim().toLowerCase();
+    const groups = new Map(['', ...spaces.map(row => row.name)].map(key => [key, []]));
+    for (const path of files) groups.get(group(path))?.push(path);
+    const opened = new Set([...list.querySelectorAll('details[open]')].map(node => node.dataset.group));
+    list.replaceChildren();
+    for (const [key, paths] of groups) {
+      const title = key || 'Generale (senza namespace)';
+      const matches = title.toLowerCase().includes(query);
+      const visible = matches ? paths : paths.filter(path => path.toLowerCase().includes(query));
+      if (!matches && !visible.length) continue;
+      const folder = document.createElement('details');
+      folder.dataset.group = key;
+      folder.open = !!query || key === current || opened.has(key);
+      const summary = document.createElement('summary');
+      const count = document.createElement('small');
+      count.textContent = visible.length;
+      summary.append(count, title);
+      folder.append(summary);
+      for (const path of visible) {
+        const button = document.createElement('button');
+        button.textContent = basename(path);
+        button.title = path;
+        if (path === selected) button.setAttribute('aria-current', 'page');
+        button.onclick = () => {
+          if (path !== selected && canLeave()) location.assign('?api=' + encodeURIComponent(path));
+        };
+        folder.append(button);
+      }
+      const add = document.createElement('button');
+      add.textContent = '+ Nuova API';
+      add.setAttribute('aria-label', 'Nuova API in ' + title);
+      add.onclick = () => openCreation(key);
+      folder.append(add);
+      list.append(folder);
+    }
+    if (!list.childElementCount) list.textContent = 'Nessun risultato';
+  }
+  filter.oninput = renderTree;
   function showDetails() {
     const row = spaces.find(space => space.name === managed.value);
     spaceName.value = row?.name || '';
@@ -68,6 +124,7 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
     selector.replaceChildren(...files.filter(name => group(name) === current)
       .map(name => new Option(basename(name), name)));
     selector.value = selected;
+    renderTree();
     const previous = managed.value;
     const file = moving.value;
     const destination = target.value;
@@ -138,11 +195,12 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
     if (canLeave()) location.assign('?api=' + encodeURIComponent(selector.value));
     else selector.value = selected;
   };
-  byId('newApi').onclick = () => {
+  function openCreation(key) {
     if (!canLeave()) return;
-    destination.value = current;
+    destination.value = key;
     create.showModal();
-  };
+  }
+  byId('newApi').onclick = () => openCreation(current);
   byId('importFile').onchange = event => {
     const file = event.target.files[0];
     if (file) byId('filename').value = file.name;
