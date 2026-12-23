@@ -70,6 +70,24 @@ export class Catalog {
     return this.db.prepare('SELECT path FROM drafts WHERE name=?').get(id)?.path;
   }
 
+  identityRows(sql, params) {
+    return this.db.prepare(sql).all(...params);
+  }
+
+  changeIdentity(sql, params, remove) {
+    return this.transaction(() => {
+      let row;
+      try { row = this.db.prepare(sql).get(...params); }
+      catch (error) {
+        if (error.errcode === 2067) throw new SaveError(409, 'Nome già in uso');
+        throw error;
+      }
+      if (remove && row) this.db.prepare('DELETE FROM namespace_roles WHERE principal=?').run(row.subject);
+      if (row) this.bumpPermissions();
+      return row;
+    });
+  }
+
   assignments(space) {
     return this.db.prepare('SELECT principal AS subject,role FROM namespace_roles WHERE space=? ORDER BY principal').all(space);
   }

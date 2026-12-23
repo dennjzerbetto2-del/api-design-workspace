@@ -8,9 +8,10 @@ import { openCatalog } from './catalog.js';
 export function mcpApp(catalog, env = process.env, resolver) {
   administrators(env);
   const app = express();
-  app.use(originGuard(env.MCP_ORIGIN), mcpAuth(env, resolver));
+  app.use(originGuard(env.MCP_ORIGIN), mcpAuth(env, resolver, catalog));
   app.post('/mcp', express.json({ limit: '7mb' }), async (req, res) => {
-    const server = createServer(catalog, env, req.principal);
+    res.set('Cache-Control', 'no-store');
+    const server = createServer(catalog, env, req.principal, req.generation);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => server.close());
     await server.connect(transport);

@@ -248,6 +248,13 @@ test('PostgreSQL grants survive new connections, follow renames and invalidate s
   const db = await openCatalog(env);
   stores.push(db);
   const owner = scoped(db, 'stdio:local', ['stdio:local']);
+  const issued = await owner.directory('create_api_key', { name: 'test' });
+  await owner.permissions('set', { space: '', subject: issued.subject, role: 'editor' });
+  const rotated = await owner.directory('rotate_api_key', { subject: issued.subject });
+  assert.notEqual(rotated.secret, issued.secret);
+  assert.equal((await owner.directory('list_api_keys')).items[0].subject, issued.subject);
+  await owner.directory('revoke_api_key', { subject: issued.subject });
+  assert.deepEqual(await db.assignments(''), []);
   await owner.manage('create_namespace', { name: 'Team' });
   await owner.permissions('set', { space: 'Team', subject: 'web:basic:bob', role: 'editor' });
   const second = await openCatalog({ ...env, RBAC_ADMINS: undefined });
@@ -266,4 +273,69 @@ test('PostgreSQL grants survive new connections, follow renames and invalidate s
   await assert.rejects(owner.permissions('set', {
     space: 'Team2', role: 'viewer', subject: 'web:basic:bob'
   }), { status: 404 });
+});
+
+test('managed users and keys work across web and MCP with independent permissions and revocable sessions', async t => {
+  const db = local(t);
+  const env = {
+    WEB_AUTH: 'managed', WEB_USER: 'alice', WEB_PASSWORD: 'example',
+    MCP_AUTH: 'managed', MCP_API_KEY: 'test-only',
+    RBAC_ADMINS: '["web:basic:alice","mcp:apikey:default"]'
+  };
+  const base = await serve(t, createApp(db, env));
+  const remote = await serve(t, mcpApp(db, env));
+  const admin = await connect(t, remote, key);
+  const change = async (action, data, headers = basic) => fetch(base + '/directory/' + action, {
+    method: 'POST', headers: { origin: base, 'content-type': 'application/json', ...headers }, body: JSON.stringify(data)
+  });
+  const login = async fields => {
+    const res = await fetch(base + '/login', { method: 'POST', redirect: 'manual',
+      headers: { origin: base }, body: new URLSearchParams(fields) });
+    assert.equal(res.status, 303);
+    return { cookie: res.headers.get('set-cookie').split(';')[0] };
+  };
+  const get = headers => fetch(base + '/apis', { headers });
+  const user = (await admin('create_user', { name: 'anna' })).structuredContent;
+  assert.ok(user.secret);
+  assert.equal((await change('create_user', { name: 'anna' })).status, 409);
+  const userSession = await login({ username: 'anna', password: user.secret });
+  assert.deepEqual(await (await get(userSession)).json(), []);
+  assert.equal((await change('list_users', {}, userSession)).status, 403);
+  const grant = (subject, role) => admin('set_namespace_roles', { namespace: '', subject, role });
+  await grant(user.subject, 'viewer');
+  assert.deepEqual(await (await get(userSession)).json(), ['openapi.yaml']);
+  const auth = password => ({ authorization: 'Basic ' + Buffer.from('anna:' + password).toString('base64') });
+  const userClient = await connect(t, remote, auth(user.secret));
+  await assert.rejects(userClient('list_api_keys'), /Accesso negato/);
+  const reset = await (await change('reset_password', { subject: user.subject })).json();
+  assert.equal((await get(userSession)).status, 401);
+  assert.equal((await get(auth(user.secret))).status, 401);
+  assert.equal((await get(auth(reset.secret))).status, 200);
+  const apiKey = await (await change('create_api_key', { name: 'automation' })).json();
+  const apiSession = await login({ key: apiKey.secret });
+  const client = await connect(t, remote, { 'x-api-key': apiKey.secret });
+  assert.equal((await client('my_permissions')).structuredContent.principal, apiKey.subject);
+  await grant(apiKey.subject, 'editor');
+  await client('create_api', { apiFile: 'automation.yaml' });
+  const rotated = (await admin('rotate_api_key', { subject: apiKey.subject })).structuredContent;
+  assert.notEqual(rotated.secret, apiKey.secret);
+  assert.equal((await get(apiSession)).status, 401);
+  assert.equal((await get({ 'x-api-key': apiKey.secret })).status, 401);
+  const fresh = { 'x-api-key': rotated.secret };
+  assert.deepEqual(await (await get(fresh)).json(), ['automation.yaml', 'openapi.yaml']);
+  await admin('update_api_key', { subject: apiKey.subject, enabled: false });
+  assert.equal((await get(fresh)).status, 401);
+  await admin('update_api_key', { subject: apiKey.subject, name: 'jobs', enabled: true });
+  assert.equal((await get(fresh)).status, 200);
+  for (const action of ['list_users','list_api_keys']) {
+    const result = await admin(action);
+    assert.doesNotMatch(JSON.stringify(result), /secret|verifier|generation/);
+  }
+  assert.ok(!JSON.stringify(db.db.prepare('SELECT * FROM identities').all()).includes(rotated.secret));
+  await admin('revoke_api_key', { subject: apiKey.subject });
+  await admin('delete_user', { subject: user.subject });
+  assert.equal((await get(fresh)).status, 401);
+  assert.equal((await get(auth(reset.secret))).status, 401);
+  assert.deepEqual(db.assignments(''), []);
+  assert.notEqual((await admin('create_user', { name: 'anna' })).structuredContent.subject, user.subject);
 });

@@ -61,6 +61,7 @@ e il trasporto HTTP viene avviato solo esplicitamente.
 
 | Modalità | GUI | MCP HTTP |
 |---|---|---|
+| `managed` | Moduli password e API key | Basic e X-API-Key dal registro condiviso |
 | `basic` | `WEB_USER`, `WEB_PASSWORD` e finestra del browser | `MCP_USER`, `MCP_PASSWORD` con header Authorization Basic |
 | `apikey` | `WEB_API_KEY` tramite modulo di login o header X-API-Key | `MCP_API_KEY` tramite header X-API-Key |
 | `openid` | `WEB_OIDC_ISSUER`, `WEB_OIDC_CLIENT_ID`, `WEB_OIDC_CLIENT_SECRET` | `MCP_OIDC_ISSUER`, `MCP_OIDC_AUDIENCE`, `MCP_OIDC_JWKS_URI`, `MCP_OIDC_SCOPE` (predefinito `mcp`) |
@@ -85,6 +86,63 @@ finale. Il proxy deve preservare Host, sovrascrivere X-Forwarded-Proto con
 https e limitare i tentativi di accesso. Configura `WEB_ORIGIN` anche sul
 processo MCP per generare i link pubblicati corretti. Tieni i segreti fuori
 dal codice e usa credenziali separate e casuali per i due servizi.
+
+### Utenti locali e API key
+
+Gli amministratori globali configurati in `RBAC_ADMINS` gestiscono il
+registro comune a GUI e MCP. La configurazione seguente abilita il login
+web con password o API key e l'accesso MCP HTTP con Basic o X-API-Key.
+Sostituisci i segnaposto con segreti distinti. Mantieni almeno un accesso
+amministrativo esterno al registro e configura lo stesso database e lo
+stesso elenco di amministratori su tutti i processi.
+
+```dotenv
+WEB_AUTH=managed
+WEB_USER=admin
+WEB_PASSWORD=<password-iniziale>
+MCP_AUTH=managed
+MCP_API_KEY=<chiave-iniziale>
+RBAC_ADMINS=["web:basic:admin","mcp:apikey:default"]
+```
+
+Con `managed`, le credenziali iniziali singole per servizio sono facoltative.
+Per questa modalità non si usano le mappe `*_ACCOUNTS`. Le modalità
+`basic` e `apikey` accettano anche le rispettive credenziali del registro,
+oltre alle credenziali configurate nell'ambiente. I login OpenID continuano
+a dipendere dal provider. Le identità esterne e quelle configurate nelle
+variabili d'ambiente si gestiscono alla fonte. MCP stdio conserva la propria
+identità `stdio:local`.
+
+1. In **Utenti e API key** scegli il tipo, inserisci un nome e crea
+   l'identità. Sono ammessi da 1 a 64 caratteri ASCII, con lettera o cifra
+   iniziale e poi lettere, cifre, punti, trattini o underscore.
+2. Copia subito la password generata o la chiave e conservala in un gestore
+   di segreti. Il valore viene restituito solo alla creazione o al rinnovo.
+   Evita la registrazione delle risposte MCP che contengono credenziali.
+3. Premi **Assegna ruoli**, scegli il namespace e assegna il ruolo. Ripeti
+   per ogni gruppo desiderato. Utenti e chiavi sono identità indipendenti
+   senza accesso iniziale. Un ruolo assegnato vale su entrambi i servizi
+   quando il metodo di autenticazione è abilitato.
+
+Il registro conserva un verificatore scrypt per la password e un digest
+SHA-256 per le chiavi casuali da 256 bit. Le modifiche all'identità
+invalidano le sessioni precedenti. Rinomina, sospensione e rotazione
+mantengono le assegnazioni. L'eliminazione di un utente e la revoca di
+una chiave sono definitive e cancellano i ruoli collegati. Ricreare il
+nome genera un identificatore diverso.
+
+| Operazione MCP | Utenti | API key | Argomenti |
+|---|---|---|---|
+| Elenco | `list_users` | `list_api_keys` | Nessuno |
+| Creazione | `create_user` | `create_api_key` | `name` |
+| Modifica | `update_user` | `update_api_key` | `subject` e almeno uno tra `name` e `enabled` |
+| Rinnovo | `reset_password` | `rotate_api_key` | `subject` |
+| Rimozione | `delete_user` | `revoke_api_key` | `subject` |
+
+Per esempio, chiama `create_api_key` con `{"name":"report"}`. Conserva
+`secret` per l'autenticazione e passa il valore di `subject` restituito a
+`set_namespace_roles` con `namespace` uguale a `Provisioning` e ruolo
+`viewer`. Usa il campo `subject` anche per le operazioni successive.
 
 ### Ruoli e permessi per namespace
 
@@ -111,6 +169,7 @@ Limita separatamente l'accesso diretto al database, ai file e al processo.
 
 | Identità verificata | Formato per le assegnazioni |
 |---|---|
+| Registro condiviso | `user:<uuid>` o `key:<uuid>` restituito alla creazione |
 | Basic | `web:basic:anna` o `mcp:basic:anna` |
 | API key | `web:apikey:nome` o `mcp:apikey:nome`. La chiave singola usa il nome `default` |
 | OpenID Connect | `oidc:<iss>#<sub>` dai claim verificati. La stessa coppia identifica il medesimo soggetto sui due servizi |

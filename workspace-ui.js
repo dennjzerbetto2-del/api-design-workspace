@@ -1,3 +1,4 @@
+import { directory } from './directory.js';
 import { stringify, parse } from 'yaml';
 import { renderPreview } from './preview.js';
 
@@ -43,6 +44,10 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
   const roleOf = key => Object.hasOwn(access.roles, key) ? access.roles[key] : null;
   const writable = key => ['editor', 'publisher', 'admin'].includes(roleOf(key));
   const admin = key => roleOf(key) === 'admin';
+  const names = directory(subject => {
+    byId('roles').click();
+    byId('subject').value = subject;
+  });
   let roleRequest = 0;
   async function grants(action = 'list', subject, role) {
     const id = ++roleRequest;
@@ -63,10 +68,12 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
         if (roleDialog.open) await grants();
         return;
       }
+      const accounts = access.global ? await names() : new Map();
+      if (id !== roleRequest || roleSpace.value !== space) return;
       if (!data.grants.length) roleStatus.textContent = 'Nessun ruolo assegnato.';
       for (const grant of data.grants) {
         const row = document.createElement('li');
-        row.append(grant.subject + ' · ' + labels[grant.role] + ' ');
+        row.append((accounts.get(grant.subject) || grant.subject) + ' · ' + labels[grant.role] + ' ');
         const edit = document.createElement('button');
         edit.textContent = 'Modifica';
         edit.onclick = () => {
@@ -88,11 +95,14 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
     grants('set', byId('subject').value.trim(), byId('role').value);
   };
   roleSpace.onchange = () => {
+    const subject = byId('subject').value;
     byId('roleForm').reset();
+    byId('subject').value = subject;
     grants();
   };
   byId('roles').onclick = () => {
     roleSpace.value = admin(current) ? current : roleSpace.options[0].value;
+    byId('roleForm').reset();
     roleDialog.showModal();
     roleSpace.onchange();
   };
@@ -168,6 +178,10 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
   async function refreshNames() {
     const sequence = ++request;
     const response = await fetch('/repository');
+    if (response.status === 401 && !byId('logout').hidden) {
+      location.reload();
+      return;
+    }
     if (!response.ok) throw Error();
     const data = await response.json();
     if (sequence !== request || snapshot === JSON.stringify(data)) return;
@@ -202,6 +216,7 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
     const admins = groups.filter(admin);
     byId('identity').hidden = !access.enabled;
     byId('identity').textContent = [access.principal || 'Anonimo', labels[roleOf(current)] || 'Nessun accesso'].join(' · ');
+    byId('directory').hidden = !access.enabled || !access.global;
     byId('roles').hidden = !access.enabled || !admins.length;
     const chosen = roleSpace.value;
     roleSpace.replaceChildren(...admins.map(key => new Option(key || 'Generale', key)));

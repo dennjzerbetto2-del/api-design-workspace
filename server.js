@@ -1,3 +1,4 @@
+import { operations } from './identities.js';
 import { scoped, administrators, roles } from './permissions.js';
 import { target as pathTarget, lookup, sharedRoutes } from './path-refs.js';
 import { locate, change } from './sections.js';
@@ -8,8 +9,8 @@ import { validateContract } from './contract.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 
-export function createServer(store, env = process.env, principal = 'stdio:local') {
-  const catalog = scoped(store, principal, administrators(env));
+export function createServer(store, env = process.env, principal = 'stdio:local', generation) {
+  const catalog = scoped(store, principal, administrators(env), generation);
   const apiFile = z.string().regex(filename).optional().describe('Draft filename from list_apis, default openapi.yaml');
   const server = new McpServer({ name: 'api-design-workspace', version: '0.1.0' });
 
@@ -35,6 +36,19 @@ export function createServer(store, env = process.env, principal = 'stdio:local'
 
   function jsonResult(value) {
     return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value };
+  }
+
+  for (const [action, [kind, operation]] of Object.entries(operations)) {
+    const name = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/);
+    const inputSchema = operation === 'list' ? {} : operation === 'create' ? { name }
+      : { subject: z.string().startsWith(kind + ':'),
+        ...(operation === 'update' ? { name: name.optional(), enabled: z.boolean().optional() } : {}) };
+    const issue = ['create','rotate'].includes(operation);
+    register(action, {
+      description: action.replaceAll('_', ' ') + '. Global administrators only.' +
+        (issue ? ' Returns the new secret once. Only call on explicit request.' : ''),
+      inputSchema, annotations: { readOnlyHint: operation === 'list', destructiveHint: !['create','list'].includes(operation) }
+    }, async args => jsonResult(await catalog.directory(action, args)));
   }
 
   const space = z.string().regex(namespacePattern);

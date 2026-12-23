@@ -1416,12 +1416,12 @@ test('web API key login opens the editor and logout revokes the browser session'
   const page = await browser.newPage();
   page.setDefaultTimeout(12000);
   await page.goto(base);
-  await page.getByLabel('API key').fill('test-only');
+  await page.getByLabel('API key', { exact: true }).fill('test-only');
   await page.getByRole('button', { name: 'Accedi' }).click();
   await page.getByRole('heading', { name: /Workspace Catalog/ }).waitFor();
   assert.equal((await page.request.get(base + '/apis')).status(), 200);
   await page.click('#logout');
-  await page.getByLabel('API key').waitFor();
+  await page.getByLabel('API key', { exact: true }).waitFor();
   assert.equal((await page.request.get(base + '/apis')).status(), 401);
 });
 
@@ -1467,4 +1467,64 @@ test('GUI assigns and revokes namespace access while another user is connected',
   await owner.getByRole('button', { name: 'Revoca' }).click();
   await anna.getByText('web:basic:anna · Nessun accesso').waitFor();
   assert.equal(await anna.locator('#apiFile option').count(), 0);
+});
+
+test('global admin creates users and keys, assigns namespace roles and revokes credentials in the GUI', async t => {
+  const { createApp } = await import('./gui.js');
+  const { catalog } = await workspace(t);
+  await catalog.create('Ops/orders.yaml', catalog.read('openapi.yaml').yaml);
+  const server = createApp(catalog, {
+    WEB_AUTH: 'managed', WEB_USER: 'admin', WEB_PASSWORD: 'owner', RBAC_ADMINS: '["web:basic:admin"]'
+  }).listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await new Promise(resolve => server.once('listening', resolve));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const open = async (username, password) => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(12000);
+    await page.goto(base);
+    if (username) {
+      await page.getByLabel('Utente').fill(username);
+      await page.getByLabel('Password').fill(password);
+      await page.getByText('Accedi con password').click();
+    } else {
+      await page.getByLabel('API key', { exact: true }).fill(password);
+      await page.getByText('Accedi', { exact: true }).click();
+    }
+    await page.waitForSelector('#identity:visible');
+    return page;
+  };
+  const page = await open('admin','owner');
+  for (const kind of ['user','key']) {
+    await page.click('#directory');
+    await page.selectOption('#accountType', kind);
+    const name = kind === 'user' ? 'anna' : 'pipeline';
+    await page.fill('#accountName', name);
+    await page.click('#createAccount');
+    await page.waitForSelector('#issuedSecret:visible');
+    const secret = await page.inputValue('#issuedSecret');
+    assert.ok(secret.length > 32);
+    await page.click('#assignAccount');
+    await page.selectOption('#roleSpace', 'Ops');
+    await page.selectOption('#role', 'viewer');
+    await page.click('#roleForm .primary');
+    await page.locator('#grants li').filter({ hasText: name }).waitFor();
+    assert.equal(await page.inputValue('#issuedSecret'), '');
+    const viewer = await open(kind === 'user' ? name : '', secret);
+    assert.equal(await viewer.inputValue('#apiFile'), 'Ops/orders.yaml');
+    assert.ok(!await viewer.isVisible('#directory'));
+    await page.locator('#roleForm button[type=button]').click();
+    await page.click('#directory');
+    await page.selectOption('#accountType', kind);
+    await page.waitForSelector('#accountActions:visible');
+    assert.equal(await page.inputValue('#issuedSecret'), '');
+    page.once('dialog', dialog => dialog.accept());
+    await page.click('#removeAccount');
+    await page.waitForFunction(() => document.getElementById('accountActions').hidden);
+    await viewer.getByLabel('API key', { exact: true }).waitFor();
+    await viewer.close();
+    await page.locator('#directoryPanel > button').click();
+  }
 });
