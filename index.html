@@ -94,6 +94,7 @@
   <button id="save" disabled>Salva openapi.yaml</button>
   <button class="action" id="publication">Pubblicazione</button>
 </nav>
+<button class="action" id="logout" hidden>Esci</button>
 <output role="status">Caricamento…</output>
 </header>
 <dialog class="workspace" id="spaceDialog" aria-labelledby="spaceTitle">
@@ -197,6 +198,16 @@
   if (!response?.ok) {
     message.textContent = 'Caricamento fallito. Ricarica la pagina.'
     throw Error('Cannot load openapi.yaml')
+  }
+  if (response.headers.get('X-Workspace-Session')) {
+    const logout = document.getElementById('logout')
+    logout.hidden = false
+    logout.onclick = async () => {
+      if (editor.specSelectors.specStr() !== source && !confirm('Scartare le modifiche non salvate?')) return
+      const result = await fetch('/logout', { method: 'POST' }).catch(() => null)
+      if (result?.ok || result?.status === 401) location.replace(response.headers.get('X-Workspace-Session') === 'openid' ? '/logged-out' : '/')
+      else message.textContent = 'Uscita non riuscita. Riprova.'
+    }
   }
   let revision = response.headers.get('etag')
   let source = await response.text()

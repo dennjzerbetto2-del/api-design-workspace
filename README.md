@@ -1,6 +1,6 @@
 # API Design Workspace
 
-POC locale con Swagger Editor (Apache 2.0), OpenAPI 3.0 e 3.1, SQLite e server MCP dedicato.
+POC locale con Swagger Editor (Apache 2.0), OpenAPI 3.0 e 3.1, SQLite o PostgreSQL e server MCP dedicato.
 GET /projects è un esempio di contratto senza backend.
 
 ## Avvio con Node.js 24.2 o successivo
@@ -12,11 +12,79 @@ npm start
 ```
 
 Apri http://127.0.0.1:8080 per modificare lo YAML e leggere l'anteprima.
-Al primo avvio della GUI o del server MCP il catalogo importa `openapi.yaml`
+Con le impostazioni predefinite, al primo avvio della GUI o del server MCP il catalogo importa `openapi.yaml`
 in `workspace.sqlite` nella radice del progetto. Da quel momento il database
 è la fonte condivisa. I salvataggi non modificano il file iniziale e le
 modifiche manuali a quel file non aggiornano il catalogo. Il database è
 escluso da Git. Con entrambi i processi fermi, copialo per fare un backup.
+
+## Configurazione del database e degli accessi
+
+Le tre applicazioni leggono le variabili d'ambiente. Per usare un file locale
+copia `.env.example` in `.env`, limita i permessi al proprietario e avvia
+i processi desiderati dalla radice del progetto. I comandi npm ordinari
+usano l'ambiente già esportato.
+
+```sh
+node --env-file=.env gui.js
+node --env-file=.env server.js
+node --env-file=.env mcp-http.js
+```
+
+| Processo | Accesso |
+|---|---|
+| `npm start` | GUI su `127.0.0.1:8080`, accesso locale libero di default |
+| `npm run mcp` | MCP stdio per client locali autorizzati a eseguire il processo |
+| `npm run mcp:http` | Streamable HTTP stateless, POST su `http://127.0.0.1:8081/mcp`, credenziali obbligatorie |
+
+### Database
+
+Imposta lo stesso database per tutti i processi. `DB_DRIVER=sqlite` usa
+`workspace.sqlite` o il file indicato da `SQLITE_PATH`. Con
+`DB_DRIVER=postgres` imposta `DATABASE_URL` su un database dedicato
+PostgreSQL 14 o successivo, ad esempio
+`postgresql://utente:password@localhost:5432/workspace`. Usa un ruolo
+dedicato con permessi di creazione nello schema e TLS con certificato
+verificato per connessioni remote. Al primo avvio vengono create le tabelle,
+la protezione delle pubblicazioni e la bozza iniziale. Il cambio di driver
+non trasferisce dati esistenti. Per i test usa `TEST_DATABASE_URL` solo
+con un database di prova separato e vuoto. Il test scrive dati persistenti.
+
+### Autenticazione indipendente
+
+Scegli una modalità per servizio. Le variabili mancanti o modalità
+sconosciute bloccano l'avvio. Ogni identità ammessa ha accesso all'intero
+catalogo, incluse scrittura e pubblicazione. Il controllo web si applica
+anche a documentazione, versioni pubblicate, risorse statiche ed endpoint GUI.
+`WEB_AUTH=none` disabilita il controllo web. MCP su stdio resta locale
+e il trasporto HTTP viene avviato solo esplicitamente.
+
+| Modalità | GUI | MCP HTTP |
+|---|---|---|
+| `basic` | `WEB_USER`, `WEB_PASSWORD` e finestra del browser | `MCP_USER`, `MCP_PASSWORD` con header Authorization Basic |
+| `apikey` | `WEB_API_KEY` tramite modulo di login o header X-API-Key | `MCP_API_KEY` tramite header X-API-Key |
+| `openid` | `WEB_OIDC_ISSUER`, `WEB_OIDC_CLIENT_ID`, `WEB_OIDC_CLIENT_SECRET` | `MCP_OIDC_ISSUER`, `MCP_OIDC_AUDIENCE`, `MCP_OIDC_JWKS_URI`, `MCP_OIDC_SCOPE` (predefinito `mcp`) |
+
+Per OpenID Connect web registra un client confidenziale con discovery HTTPS,
+Authorization Code, PKCE S256 e callback `http://127.0.0.1:8080/auth/callback`
+oppure `WEB_ORIGIN` seguito da `/auth/callback`. Limita gli utenti ammessi
+presso il provider. Le sessioni web per API key e OpenID sono locali a una
+istanza, durano al massimo un'ora e terminano al riavvio. **Esci** revoca la
+sessione locale. La sessione del provider resta indipendente.
+
+Per MCP usa un client capace di inviare `Authorization: Bearer <access_token>`.
+Il client ottiene il token dal provider. Configura una audience dedicata
+all'API, diversa dal client web. Servono JWT RS256 o ES256 con firma valida
+sulle chiavi JWKS HTTPS configurate, emittente e audience attesi, scadenza,
+soggetto e scope richiesto. Non inviare l'ID token del login web.
+Il server non fornisce un flusso interattivo di acquisizione token MCP.
+
+Per accesso remoto usa un reverse proxy HTTPS davanti alle porte loopback.
+Imposta `WEB_ORIGIN` e/o `MCP_ORIGIN` all'origine HTTPS esatta, senza slash
+finale. Il proxy deve preservare Host, sovrascrivere X-Forwarded-Proto con
+https e limitare i tentativi di accesso. Configura `WEB_ORIGIN` anche sul
+processo MCP per generare i link pubblicati corretti. Tieni i segreti fuori
+dal codice e usa credenziali separate e casuali per i due servizi.
 
 ### Repository e namespace
 
