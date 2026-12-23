@@ -1,3 +1,4 @@
+import { auditSchema, auditInsert, changedSections } from './audit.js';
 import { schema, checkStamp, administrators } from './permissions.js';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
@@ -13,6 +14,7 @@ export class Catalog {
     this.db.exec(`
       PRAGMA busy_timeout = 5000;
       ${schema}
+      ${auditSchema()}
       CREATE TABLE IF NOT EXISTS drafts (
         name TEXT PRIMARY KEY, yaml TEXT NOT NULL, tag TEXT NOT NULL
       );
@@ -47,6 +49,8 @@ export class Catalog {
     try {
       this.verifyPermissions();
       const result = run();
+      for (const [sql, params] of auditInsert(this.auditEvent, result) ?? [])
+        this.db.prepare(sql).run(...params);
       this.db.exec('COMMIT');
       return result;
     } catch (error) {
@@ -68,6 +72,10 @@ export class Catalog {
 
   publicationPath(id) {
     return this.db.prepare('SELECT path FROM drafts WHERE name=?').get(id)?.path;
+  }
+
+  recordRead() {
+    this.transaction(() => true);
   }
 
   identityRows(sql, params) {
@@ -99,6 +107,7 @@ export class Catalog {
       if (role) this.db.prepare('INSERT OR REPLACE INTO namespace_roles VALUES (?,?,?)').run(space, principal, role);
       else this.db.prepare('DELETE FROM namespace_roles WHERE space=? AND principal=?').run(space, principal);
       this.bumpPermissions();
+      return true;
     });
   }
 
@@ -194,7 +203,11 @@ export class Catalog {
 
   async save(name, yaml, expected) {
     await validateContract(yaml);
-    const tag = revision(this.read(name).id + '\0' + yaml);
+    const previous = this.read(name);
+    if (this.auditEvent) this.auditEvent.details = {
+      previous: previous.tag.slice(1,-1), changes: changedSections(previous.yaml, yaml)
+    };
+    const tag = revision(previous.id + '\0' + yaml);
     const result = this.transaction(() => this.db.prepare('UPDATE drafts SET yaml=?, tag=? WHERE path=? AND tag=?')
       .run(yaml, tag, name, expected));
     if (!result.changes) throw new SaveError(412, 'Revision conflict. Read the draft again.');

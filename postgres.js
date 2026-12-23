@@ -1,3 +1,4 @@
+import { auditSchema, auditInsert, changedSections } from './audit.js';
 import { schema, checkStamp } from './permissions.js';
 import { Pool } from 'pg';
 import { readFileSync } from 'node:fs';
@@ -28,6 +29,8 @@ export class PostgresCatalog {
       await client.query('SELECT pg_advisory_xact_lock(601273991)');
       await this.verifyPermissions(this.permissionStamp, client);
       const result = await run(client);
+      for (const [sql, params] of auditInsert(this.auditEvent, result, true) ?? [])
+        await client.query(numbered(sql), params);
       await client.query('COMMIT');
       return result;
     } catch (error) {
@@ -41,6 +44,7 @@ export class PostgresCatalog {
     await this.write(async db => {
       await db.query(`
         ${schema}
+        ${auditSchema(true)}
         CREATE TABLE IF NOT EXISTS namespaces(name text PRIMARY KEY, description text NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS drafts(id text PRIMARY KEY, path text UNIQUE NOT NULL, yaml text NOT NULL, tag text NOT NULL);
         CREATE TABLE IF NOT EXISTS releases(id text REFERENCES drafts(id), version integer NOT NULL,
@@ -75,6 +79,10 @@ export class PostgresCatalog {
     return (await this.pool.query('SELECT path FROM drafts WHERE id=$1', [id])).rows[0]?.path;
   }
 
+  async recordRead() {
+    await this.write(() => true);
+  }
+
   async identityRows(sql, params) {
     return (await this.pool.query(numbered(sql), params)).rows;
   }
@@ -99,6 +107,7 @@ export class PostgresCatalog {
       if (role) await db.query('INSERT INTO namespace_roles VALUES ($1,$2,$3) ON CONFLICT(space,principal) DO UPDATE SET role=excluded.role', [space, principal, role]);
       else await db.query('DELETE FROM namespace_roles WHERE space=$1 AND principal=$2', [space, principal]);
       await this.bumpPermissions(db);
+      return true;
     });
   }
 
@@ -177,7 +186,11 @@ export class PostgresCatalog {
   }
   async save(path, yaml, expected) {
     await validateContract(yaml);
-    const tag = revision((await this.read(path)).id + '\0' + yaml);
+    const previous = (await this.read(path));
+    if (this.auditEvent) this.auditEvent.details = {
+      previous: previous.tag.slice(1,-1), changes: changedSections(previous.yaml, yaml)
+    };
+    const tag = revision(previous.id + '\0' + yaml);
     if (!(await this.write(db => db.query('UPDATE drafts SET yaml=$1,tag=$2 WHERE path=$3 AND tag=$4', [yaml,tag,path,expected]))).rowCount) conflict();
     return tag;
   }

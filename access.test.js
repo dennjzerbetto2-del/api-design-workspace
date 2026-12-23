@@ -159,6 +159,13 @@ test('PostgreSQL shares revisions, namespaces and immutable publications across 
   assert.equal((await db.namespaces()).find(row => row.name === name).count, 1);
   assert.equal((await db.history(apiFile))[0].version, 1);
   assert.equal(await (await fetch(release.url, { headers: basic })).text(), body);
+  const log = (await call('list_audit_log', { apiFile })).structuredContent.events;
+  assert.equal(log.filter(row => row.action === 'save_openapi').length, 1);
+  assert.equal(log.find(row => row.action === 'save_openapi').actor, 'web:basic:alice');
+  assert.equal(log.find(row => row.action === 'publish_api').channel, 'MCP HTTP');
+  assert.ok(log.some(row => row.action === 'rename_namespace' && row.namespace === name));
+  assert.ok(log.some(row => row.action === 'move_api' && row.destination === name));
+  await assert.rejects(db.pool.query('DELETE FROM audit_events WHERE api_id=$1', [apiFile]), /Immutable audit/);
   await assert.rejects(db.pool.query('UPDATE releases SET yaml=$1 WHERE id=$2', ['bad',apiFile]), /Immutable/);
 });
 
@@ -214,6 +221,10 @@ test('web and MCP roles filter the catalog, guard every action and follow stable
   await grant('publisher');
   await call('publish_api', created);
   await grant('admin');
+  await denied('list_audit_log', {});
+  assert.equal((await post('/audit', {}, bob)).status, 403);
+  const rolesLog = (await admin('list_audit_log', { namespace: 'Ops' })).structuredContent.events;
+  assert.ok(rolesLog.some(e => e.details.subject === subject && e.details.role === 'viewer'));
   await denied('move_api', { apiFile, destination: 'Secret' });
   await admin('set_namespace_roles', { namespace: 'Secret', subject, role: 'admin' });
   await call('move_api', { apiFile, destination: 'Secret' });
@@ -337,5 +348,10 @@ test('managed users and keys work across web and MCP with independent permission
   assert.equal((await get(fresh)).status, 401);
   assert.equal((await get(auth(reset.secret))).status, 401);
   assert.deepEqual(db.assignments(''), []);
+  const events = (await admin('list_audit_log')).structuredContent.events;
+  assert.ok(events.some(e => e.details.subject === apiKey.subject && e.action === 'rotate_api_key'));
+  assert.ok(events.some(e => e.actorName === 'automation' && e.actor === apiKey.subject));
+  for (const value of [user.secret, apiKey.secret, rotated.secret, reset.secret, 'test-only', 'verifier'])
+    assert.ok(!JSON.stringify(events).includes(value));
   assert.notEqual((await admin('create_user', { name: 'anna' })).structuredContent.subject, user.subject);
 });

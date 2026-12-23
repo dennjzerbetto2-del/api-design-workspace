@@ -30,6 +30,16 @@
   .workspace .primary { background:#126355; color:white }
   #grants { padding:0; list-style:none; overflow-wrap:anywhere }
   #grants li { padding:10px 0; border-top:1px solid #dae5ef }
+  #auditPanel { width:min(1250px,91vw); max-height:88vh; overflow:auto }
+  #auditFilters { display:flex; flex-wrap:wrap; align-items:end; gap:10px }
+  #auditFilters label { margin:0; flex:1; min-width:155px }
+  #auditFilters input { min-width:0 }
+  .auditScroll { overflow:auto; max-height:52vh; margin-bottom:12px }
+  .auditScroll table { border-collapse:collapse; width:100%; min-width:880px; font-size:13px }
+  .auditScroll th,.auditScroll td { padding:10px; text-align:left; vertical-align:top; border-bottom:1px solid #dae5ef; overflow-wrap:anywhere; max-width:225px }
+  .auditScroll th { position:sticky; top:0; background:#edf4f8 }
+  .auditScroll td:last-child { white-space:pre-line; min-width:135px }
+  .auditScroll button { color:#075d91; cursor:pointer; overflow-wrap:anywhere; max-width:100% }
   #accountControls { border:0; padding:0; min-width:0; margin:0 0 18px }
   #directoryPanel select { width:100%; padding:8px; border:1px solid #bacbd8; border-radius:6px; font:14px system-ui }
   #directoryPanel option { padding:4px }
@@ -97,6 +107,7 @@
   <label>Namespace <select id="namespace"></select></label>
   <select id="apiFile" aria-label="API selezionata"></select>
   <span id="identity" hidden></span>
+  <button class="action" id="audit" hidden>Registro attività</button>
   <button class="action" id="directory" hidden>Utenti e API key</button>
   <button class="action" id="roles" hidden>Ruoli e permessi</button>
   <button class="action" id="manageSpaces">Gestione namespace</button>
@@ -115,6 +126,26 @@
 <button class="action" id="logout" hidden>Esci</button>
 <output role="status">Caricamento…</output>
 </header>
+<dialog id="auditPanel" class="workspace" aria-labelledby="auditTitle">
+  <button style="float:right" onclick="this.closest('dialog').close()">Chiudi</button>
+  <h2 id="auditTitle">Registro attività</h2>
+  <p>Gli eventi più recenti sono in alto. Seleziona un file per seguirne lo storico anche dopo uno spostamento.</p>
+  <form id="auditFilters">
+    <label>Utente o identità<input id="auditActor" placeholder="Nome locale o ID"></label>
+    <label>Namespace<input id="auditNamespace" list="auditSpaces" placeholder="/ per Generale"></label>
+    <datalist id="auditSpaces"></datalist>
+    <label>API<input id="auditApi" list="auditFiles" placeholder="Provisioning/orders.yaml"></label>
+    <datalist id="auditFiles"></datalist>
+    <button class="primary">Applica filtri</button>
+    <button id="auditClear" type="button">Azzera</button>
+  </form>
+  <p id="auditStatus" role="status"></p>
+  <div class="auditScroll"><table>
+    <thead><tr><th>Data locale</th><th>Autore</th><th>Canale</th><th>Operazione</th><th>Namespace</th><th>API</th><th>Dettagli</th></tr></thead>
+    <tbody id="auditResults"></tbody>
+  </table></div>
+  <button id="auditMore" hidden>Carica altri eventi</button>
+</dialog>
 <dialog class="workspace" id="directoryPanel" aria-labelledby="accountTitle">
   <h2 id="accountTitle">Utenti e API key</h2>
   <fieldset id="accountControls">

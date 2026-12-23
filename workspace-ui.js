@@ -1,3 +1,4 @@
+import { initAudit } from './audit-ui.js';
 import { directory } from './directory.js';
 import { stringify, parse } from 'yaml';
 import { renderPreview } from './preview.js';
@@ -17,6 +18,7 @@ export async function refreshReader(text) {
 }
 
 export async function initWorkspace(identity, isDirty, getRevision, getText) {
+  initAudit();
   const selector = byId('apiFile');
   const create = byId('createApi');
   const releases = byId('releases');
@@ -216,6 +218,10 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
     const admins = groups.filter(admin);
     byId('identity').hidden = !access.enabled;
     byId('identity').textContent = [access.principal || 'Anonimo', labels[roleOf(current)] || 'Nessun accesso'].join(' · ');
+    byId('audit').hidden = !access.global;
+    if (!access.global) byId('auditPanel').close();
+    byId('auditSpaces').replaceChildren(...groups.map(key => new Option(key || 'Generale', key || '/')));
+    byId('auditFiles').replaceChildren(...files.map(path => new Option(path, path)));
     byId('directory').hidden = !access.enabled || !access.global;
     byId('roles').hidden = !access.enabled || !admins.length;
     const chosen = roleSpace.value;
@@ -338,7 +344,7 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
       const body = file ? await file.text() : stringify({
         openapi: '3.1.0', info: { title: filename.replace(/\.ya?ml$/, ''), version: '1.0.0' }, paths: {}
       });
-      const result = await fetch('/apis/' + encodeURIComponent(name), { method: 'POST', body });
+      const result = await fetch('/apis/' + encodeURIComponent(name), { method: 'POST', headers: { 'X-Draft-Source': file ? 'import' : 'create' }, body });
       if (!result.ok) throw Error(result.status === 409 ? 'Nome già in uso.' : 'Controlla il nome e la validità del documento OpenAPI.');
       location.assign('?api=' + encodeURIComponent(name));
     } catch (e) { error.textContent = e.message; }

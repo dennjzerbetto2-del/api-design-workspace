@@ -1528,3 +1528,47 @@ test('global admin creates users and keys, assigns namespace roles and revokes c
     await page.locator('#directoryPanel > button').click();
   }
 });
+
+test('audit dialog filters GUI and MCP changes by actor, namespace and permanent API', async t => {
+  const { base, client } = await workspace(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(15000);
+  await page.goto(base);
+  await page.getByRole('heading', { name: /Workspace Catalog/ }).waitFor();
+  await page.click('#newApi');
+  await page.fill('#destination', 'Ops');
+  await page.fill('#filename', 'orders.yaml');
+  await page.click('#createDraft');
+  await page.waitForURL(/Ops%2Forders.yaml/);
+  const apiFile = 'Ops/orders.yaml';
+  const invoke = async (name, args) => {
+    const result = await client.callTool({ name, arguments: args });
+    assert.ok(!result.isError, result.content[0].text);
+    return result;
+  };
+  const draft = await invoke('read_openapi', { apiFile });
+  await invoke('save_openapi', { apiFile, ...draft.structuredContent,
+    yaml: draft.content[0].text.replace('orders','Revised title') });
+  await page.click('#audit');
+  const rows = page.locator('#auditResults tr');
+  await rows.filter({ hasText: 'save_openapi' }).waitFor();
+  await rows.filter({ hasText: 'create_api' }).waitFor();
+  await page.fill('#auditActor', 'stdio:local');
+  await page.fill('#auditNamespace', 'Ops');
+  await page.fill('#auditApi', apiFile);
+  await page.click('#auditFilters button.primary');
+  await rows.filter({ hasText: 'create_api' }).waitFor({ state: 'detached' });
+  await rows.filter({ hasText: 'save_openapi' }).waitFor();
+  assert.equal(await rows.count(), 2);
+  assert.match(await rows.first().innerText(), /~ info/);
+  await rows.first().getByRole('button').click();
+  await rows.filter({ hasText: 'create_api' }).waitFor();
+  assert.equal(await page.inputValue('#auditApi'), 'id:' + apiFile);
+  await page.fill('#auditActor', 'anonymous');
+  await page.click('#auditFilters button.primary');
+  await rows.filter({ hasText: 'save_openapi' }).waitFor({ state: 'detached' });
+  await rows.filter({ hasText: 'create_api' }).waitFor();
+  assert.match(await rows.first().innerText(), /GUI/);
+});

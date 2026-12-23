@@ -16,6 +16,9 @@ export function createApp(catalog = new Catalog(), env = process.env, provider) 
   });
   const plain = express.text({ limit: '1mb' });
   app.get('/repository', async (req, res) => res.set('Cache-Control', 'no-store').json(await req.store.repository()));
+  app.post('/audit', express.json({ limit: '8kb' }), async (req, res) => {
+    res.set('Cache-Control', 'no-store').json(await req.store.audit(req.body || {}));
+  });
   app.post('/directory/:action', express.json({ limit: '4kb' }), async (req, res) => {
     res.set('Cache-Control', 'no-store').json(await req.store.directory(req.params.action, req.body || {}));
   });
@@ -29,12 +32,12 @@ export function createApp(catalog = new Catalog(), env = process.env, provider) 
   app.get('/apis', async (req, res) => res.set('Cache-Control', 'no-store').json(await req.store.list()));
   app.post('/apis/:name', plain, async (req, res) => {
     if (!req.is('text/plain')) return res.sendStatus(415);
-    await req.store.create(req.params.name, req.body);
+    await req.store.create(req.params.name, req.body, req.get('X-Draft-Source'));
     res.sendStatus(201);
   });
   const drafts = ['/openapi.yaml', '/apis/:name/draft'];
   app.get(drafts, async (req, res) => {
-    const { yaml, tag, id } = await req.store.read(req.params.name ?? await req.store.defaultPath());
+    const { yaml, tag, id } = await req.store.read(req.params.name ?? await req.store.defaultPath(), { request: true, etag: req.get('if-none-match') });
     res.set('X-Api-Id', id).set('Cache-Control', 'no-store').set('ETag', tag).type('text/plain').send(yaml);
   });
   app.put(drafts, plain, async (req, res) => {
@@ -56,7 +59,7 @@ export function createApp(catalog = new Catalog(), env = process.env, provider) 
       .send(await req.store.published(req.params.name, req.params.version));
   });
   app.get('/docs/:name/:version', async (req, res) => {
-    await req.store.published(req.params.name, req.params.version);
+    await req.store.published(req.params.name, req.params.version, true);
     res.sendFile(import.meta.dirname + '/docs.html');
   });
   app.post('/apis/:name/review', plain, async (req, res) => {
@@ -89,7 +92,7 @@ export function createApp(catalog = new Catalog(), env = process.env, provider) 
   app.use('/yaml', express.static(import.meta.dirname + '/node_modules/yaml/browser'));
   app.use('/ui', express.static(import.meta.dirname + '/node_modules/swagger-ui-dist'));
   app.use('/ace', express.static(import.meta.dirname + '/node_modules/ace-builds/src-min-noconflict'));
-  for (const asset of ['directory.js', 'preview.js', 'schema-form.js', 'workspace-ui.js', 'path-refs.js', 'operation.js', 'globals.js', 'forms.js', 'models.js', 'forms.css', 'designer.js', 'designer.css', 'sections.js']) {
+  for (const asset of ['audit-ui.js', 'directory.js', 'preview.js', 'schema-form.js', 'workspace-ui.js', 'path-refs.js', 'operation.js', 'globals.js', 'forms.js', 'models.js', 'forms.css', 'designer.js', 'designer.css', 'sections.js']) {
     app.get('/' + asset, (_, res) => res.sendFile(import.meta.dirname + '/' + asset));
   }
   app.get('/', async (req, res) => {

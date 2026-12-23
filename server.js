@@ -1,3 +1,4 @@
+import { toolContext } from './audit.js';
 import { operations } from './identities.js';
 import { scoped, administrators, roles } from './permissions.js';
 import { target as pathTarget, lookup, sharedRoutes } from './path-refs.js';
@@ -10,14 +11,14 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 
 export function createServer(store, env = process.env, principal = 'stdio:local', generation) {
-  const catalog = scoped(store, principal, administrators(env), generation);
+  const catalog = scoped(store, principal, administrators(env), generation, principal === 'stdio:local' ? 'MCP stdio' : 'MCP HTTP');
   const apiFile = z.string().regex(filename).optional().describe('Draft filename from list_apis, default openapi.yaml');
   const server = new McpServer({ name: 'api-design-workspace', version: '0.1.0' });
 
   function register(name, options, handler) {
-    if (options.inputSchema?.apiFile !== apiFile) return server.registerTool(name, options, handler);
-    return server.registerTool(name, options, async args => handler({
-      ...args, apiFile: args.apiFile ?? await catalog.defaultPath()
+    return server.registerTool(name, options, (...args) => toolContext.run(name, async () => {
+      if (options.inputSchema?.apiFile !== apiFile) return handler(...args);
+      return handler({ ...args[0], apiFile: args[0].apiFile ?? await catalog.defaultPath() });
     }));
   }
 
@@ -56,6 +57,15 @@ export function createServer(store, env = process.env, principal = 'stdio:local'
     description: 'Current verified identity and visible namespace roles.', annotations: { readOnlyHint: true }
   }, async () => jsonResult((await catalog.repository()).access));
   const namespace = z.union([space, z.literal('')]).describe('Namespace or empty string for root');
+  register('list_audit_log', {
+    description: 'List audit events newest first. Filter by actor, namespace, current apiFile or permanent apiId. Use next as before.',
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      actor: z.string().optional(), namespace: namespace.optional(), apiFile: namedApi.optional(),
+      apiId: z.string().optional(), before: z.number().int().positive().optional(),
+      limit: z.number().int().min(1).max(100).optional()
+    }
+  }, async args => jsonResult(await catalog.audit(args)));
   const subject = z.string().min(1).max(512);
   for (const [action, fields] of [
     ['list', {}], ['set', { subject, role: z.enum(roles) }], ['revoke', { subject }]
