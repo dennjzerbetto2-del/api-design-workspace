@@ -1,3 +1,4 @@
+import { initRevisions } from './revision-ui.js';
 import { initAudit } from './audit-ui.js';
 import { directory } from './directory.js';
 import { stringify, parse } from 'yaml';
@@ -19,6 +20,7 @@ export async function refreshReader(text) {
 
 export async function initWorkspace(identity, isDirty, getRevision, getText) {
   initAudit();
+  if (identity) initRevisions(() => api, isDirty, getRevision);
   const selector = byId('apiFile');
   const create = byId('createApi');
   const releases = byId('releases');
@@ -237,6 +239,8 @@ export async function initWorkspace(identity, isDirty, getRevision, getText) {
       byId('forms').close();
       refreshReader(getText());
     } else window.dispatchEvent(new Event('resize'));
+    byId('revisionHistory').hidden = !identity;
+    byId('restoreRevision').hidden = !identity || !writable(current);
     byId('publication').hidden = !identity;
     publish.hidden = !['publisher','admin'].includes(roleOf(current));
     byId('newApi').hidden = !groups.some(writable);

@@ -1,3 +1,4 @@
+import { revisionSchema, snapshot } from './revisions.js';
 import { auditSchema, auditInsert, changedSections } from './audit.js';
 import { schema, checkStamp } from './permissions.js';
 import { Pool } from 'pg';
@@ -50,6 +51,7 @@ export class PostgresCatalog {
         CREATE TABLE IF NOT EXISTS releases(id text REFERENCES drafts(id), version integer NOT NULL,
           yaml text NOT NULL, tag text NOT NULL, created timestamptz NOT NULL DEFAULT now(),
           PRIMARY KEY(id, version), UNIQUE(id, tag));
+        ${revisionSchema(true)}
         CREATE OR REPLACE FUNCTION immutable_release() RETURNS trigger LANGUAGE plpgsql AS
           $$ BEGIN RAISE EXCEPTION 'Immutable release'; END $$;
         CREATE OR REPLACE TRIGGER immutable_release BEFORE UPDATE OR DELETE ON releases
@@ -169,11 +171,17 @@ export class PostgresCatalog {
     });
   }
 
+  async snapshot(db, path) {
+    const [sql, params] = snapshot(path, this.auditEvent, true);
+    await db.query(numbered(sql), params);
+  }
+
   async insert(db, path, yaml) {
     if (path.includes('/')) await db.query('INSERT INTO namespaces(name) VALUES ($1) ON CONFLICT DO NOTHING', [path.split('/')[0]]);
     const id = (await db.query('SELECT 1 FROM drafts WHERE id=$1', [path])).rowCount ? crypto.randomUUID() : path;
     const tag = revision(id + '\0' + yaml);
     await db.query('INSERT INTO drafts VALUES ($1,$2,$3,$4)', [id,path,yaml,tag]);
+    await this.snapshot(db, path);
     return tag;
   }
   async create(path, yaml) {
@@ -188,10 +196,15 @@ export class PostgresCatalog {
     await validateContract(yaml);
     const previous = (await this.read(path));
     if (this.auditEvent) this.auditEvent.details = {
-      previous: previous.tag.slice(1,-1), changes: changedSections(previous.yaml, yaml)
+      ...this.auditEvent.details, previous: previous.tag.slice(1,-1), changes: changedSections(previous.yaml, yaml)
     };
     const tag = revision(previous.id + '\0' + yaml);
-    if (!(await this.write(db => db.query('UPDATE drafts SET yaml=$1,tag=$2 WHERE path=$3 AND tag=$4', [yaml,tag,path,expected]))).rowCount) conflict();
+    await this.write(async db => {
+      const row = await db.query('UPDATE drafts SET yaml=$1,tag=$2 WHERE path=$3 AND tag=$4', [yaml,tag,path,expected]);
+      if (!row.rowCount) conflict();
+      await this.snapshot(db, path);
+      return row;
+    });
     return tag;
   }
   async publish(path, expected) {

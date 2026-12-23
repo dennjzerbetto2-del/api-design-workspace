@@ -30,6 +30,16 @@
   .workspace .primary { background:#126355; color:white }
   #grants { padding:0; list-style:none; overflow-wrap:anywhere }
   #grants li { padding:10px 0; border-top:1px solid #dae5ef }
+  #revisionPanel { width:min(1050px,90vw); max-height:87vh; overflow:auto }
+  #revisionControls { border:0; margin:0; padding:0; min-width:0 }
+  .revisionPair { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr)); gap:12px }
+  .revisionPair label { min-width:0; grid-template-columns:minmax(0,1fr) }
+  .revisionPair select { max-width:100%; padding:8px; border-radius:6px; border:1px solid #bacbd8 }
+  #revisionSummary { color:#145566; overflow-wrap:anywhere; max-height:80px; overflow:auto }
+  #revisionContent { position:relative; border:1px solid #dae5ef; border-radius:8px; background:#f6f9fc; padding:12px; height:43vh; overflow:auto; font:13px/1.55 monospace; tab-size:2 }
+  #revisionContent span { display:block; min-width:100%; width:max-content }
+  #revisionContent .added { color:#105a38; background:#d8f6e5 }
+  #revisionContent .removed { color:#8a2633; background:#ffe3e7 }
   #auditPanel { width:min(1250px,91vw); max-height:88vh; overflow:auto }
   #auditFilters { display:flex; flex-wrap:wrap; align-items:end; gap:10px }
   #auditFilters label { margin:0; flex:1; min-width:155px }
@@ -121,11 +131,31 @@
   <button id="visual" disabled>Moduli API</button>
   <button id="design" disabled>Struttura API</button>
   <button id="save" disabled>Salva openapi.yaml</button>
+  <button class="action" id="revisionHistory" hidden>Revisioni</button>
   <button class="action" id="publication">Pubblicazione</button>
 </nav>
 <button class="action" id="logout" hidden>Esci</button>
 <output role="status">Caricamento…</output>
 </header>
+<dialog id="revisionPanel" class="workspace" aria-labelledby="revisionTitle">
+  <button id="closeRevisions" style="float:right">Chiudi</button>
+  <h2 id="revisionTitle">Storico revisioni</h2>
+  <fieldset id="revisionControls">
+    <div class="revisionPair">
+      <label>Revisione da consultare o ripristinare<select id="revisionFrom"></select></label>
+      <label>Confronta con<select id="revisionTo"></select></label>
+    </div>
+    <div class="spaceActions">
+      <button id="showDifference">Confronta</button>
+      <button id="showRevision">Visualizza YAML</button>
+      <button id="olderRevisions" hidden>Carica precedenti</button>
+      <button class="primary" id="restoreRevision" disabled>Ripristina</button>
+    </div>
+  </fieldset>
+  <p id="revisionStatus" role="status"></p>
+  <p id="revisionSummary"></p>
+  <pre id="revisionContent" tabindex="0"></pre>
+</dialog>
 <dialog id="auditPanel" class="workspace" aria-labelledby="auditTitle">
   <button style="float:right" onclick="this.closest('dialog').close()">Chiudi</button>
   <h2 id="auditTitle">Registro attività</h2>
@@ -392,6 +422,10 @@
   const forms = initForms(editor, message)
   message.textContent = sessionStorage.getItem('refreshed') === draft ? 'Aggiornato da disco' : ''
   sessionStorage.removeItem('refreshed')
+  if (sessionStorage.getItem('restored')) {
+    message.textContent = 'Ripristinata r' + sessionStorage.getItem('restored') + ' come nuova bozza.'
+    sessionStorage.removeItem('restored')
+  }
   save.disabled = false
   hasChanges = () => editor.specSelectors.specStr() !== source
   await initWorkspace(response.headers.get("X-Api-Id"), hasChanges, () => revision, () => editor.specSelectors.specStr())

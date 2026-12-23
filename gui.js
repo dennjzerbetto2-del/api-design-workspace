@@ -46,6 +46,21 @@ export function createApp(catalog = new Catalog(), env = process.env, provider) 
     const tag = await req.store.save(req.params.name ?? await req.store.defaultPath(), req.body, req.get('if-match'));
     res.set('ETag', tag).status(204).end();
   });
+  app.get('/apis/:name/revisions', async (req, res) => {
+    const { before, limit } = req.query;
+    res.set('Cache-Control', 'no-store').json(await req.store.revisions(req.params.name,
+      before === undefined ? undefined : Number(before), limit === undefined ? undefined : Number(limit)));
+  });
+  app.get('/apis/:name/compare', async (req, res) => {
+    res.set('Cache-Control', 'no-store').json(await req.store.compare(req.params.name, Number(req.query.from), Number(req.query.to)));
+  });
+  app.get('/apis/:name/revisions/:number', async (req, res) => {
+    res.set('Cache-Control', 'no-store').json(await req.store.revision(req.params.name, Number(req.params.number)));
+  });
+  app.post('/apis/:name/revisions/:number/restore', async (req, res) => {
+    if (!req.get('if-match')) return res.sendStatus(428);
+    res.json(await req.store.restore(req.params.name, Number(req.params.number), req.get('if-match')));
+  });
   app.get('/apis/:name/releases', async (req, res) => {
     res.set('Cache-Control', 'no-store').json(await req.store.history(req.params.name));
   });
@@ -92,7 +107,7 @@ export function createApp(catalog = new Catalog(), env = process.env, provider) 
   app.use('/yaml', express.static(import.meta.dirname + '/node_modules/yaml/browser'));
   app.use('/ui', express.static(import.meta.dirname + '/node_modules/swagger-ui-dist'));
   app.use('/ace', express.static(import.meta.dirname + '/node_modules/ace-builds/src-min-noconflict'));
-  for (const asset of ['audit-ui.js', 'directory.js', 'preview.js', 'schema-form.js', 'workspace-ui.js', 'path-refs.js', 'operation.js', 'globals.js', 'forms.js', 'models.js', 'forms.css', 'designer.js', 'designer.css', 'sections.js']) {
+  for (const asset of ['revision-ui.js', 'audit-ui.js', 'directory.js', 'preview.js', 'schema-form.js', 'workspace-ui.js', 'path-refs.js', 'operation.js', 'globals.js', 'forms.js', 'models.js', 'forms.css', 'designer.js', 'designer.css', 'sections.js']) {
     app.get('/' + asset, (_, res) => res.sendFile(import.meta.dirname + '/' + asset));
   }
   app.get('/', async (req, res) => {

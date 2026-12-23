@@ -40,6 +40,9 @@ export function initAudit() {
     const lines = [
       details.name, details.subject, details.previousRole ? details.previousRole + ' → ' + (details.role || 'revocato') : details.role, details.from && 'Da ' + details.from,
       details.enabled == null ? '' : details.enabled ? 'Attivo' : 'Sospeso',
+      details.restoredFrom && 'Ripristino da r' + details.restoredFrom,
+      details.number && 'Revisione ' + details.number,
+      details.fromRevision && 'r' + details.fromRevision + ' → r' + details.toRevision,
       details.version && 'Versione ' + details.version, ...(details.changes || [])
     ].filter(Boolean);
     if (event.revision) lines.push([details.previous, event.revision].filter(Boolean).map(tag => tag.slice(0,10)).join(' → '));

@@ -131,6 +131,29 @@ export function createServer(store, env = process.env, principal = 'stdio:local'
     return jsonResult(publication(apiFile, row));
   });
 
+  const sequence = z.number().int().positive().max(2147483647);
+  register('list_revisions', {
+    description: 'List saved draft revisions newest first. Use next as before. Independent of published versions.',
+    annotations: { readOnlyHint: true },
+    inputSchema: { apiFile, before: sequence.optional(), limit: z.number().int().min(1).max(100).optional() }
+  }, async ({ apiFile, before, limit }) => jsonResult(await catalog.revisions(apiFile, before, limit)));
+  register('read_revision', {
+    description: 'Read the original YAML of a numbered draft revision.',
+    annotations: { readOnlyHint: true }, inputSchema: { apiFile, number: sequence }
+  }, async ({ apiFile, number }) => {
+    const { yaml, revision } = await catalog.revision(apiFile, number);
+    return { content: [{ type: 'text', text: yaml }], structuredContent: { apiFile, number, revision } };
+  });
+  register('compare_revisions', {
+    description: 'Compare two draft revisions by number, returning structural changes and exact YAML line blocks.',
+    annotations: { readOnlyHint: true }, inputSchema: { apiFile, from: sequence, to: sequence }
+  }, async ({ apiFile, from, to }) => jsonResult(await catalog.compare(apiFile, from, to)));
+  register('restore_revision', {
+    description: 'Restore a numbered revision as a new draft without publishing. Requires the current revision from read_openapi. Only on explicit request.',
+    annotations: { ...writeNew, destructiveHint: true },
+    inputSchema: { apiFile: namedApi, number: sequence, revision: z.string().regex(/^[a-f0-9]{64}$/) }
+  }, async ({ apiFile, number, revision }) => jsonResult(await catalog.restore(apiFile, number, '"' + revision + '"')));
+
   register('list_versions', {
     description: 'List immutable local publications newest first. URLs require the GUI server.',
     annotations: { readOnlyHint: true },

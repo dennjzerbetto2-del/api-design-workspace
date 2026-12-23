@@ -159,6 +159,15 @@ test('PostgreSQL shares revisions, namespaces and immutable publications across 
   assert.equal((await db.namespaces()).find(row => row.name === name).count, 1);
   assert.equal((await db.history(apiFile))[0].version, 1);
   assert.equal(await (await fetch(release.url, { headers: basic })).text(), body);
+  const revisions = (await call('list_revisions', { apiFile })).structuredContent.revisions;
+  assert.equal(revisions.length, 2);
+  assert.equal(revisions[0].actor, 'web:basic:alice');
+  const compare = (await call('compare_revisions', { apiFile, from: 1, to: 2 })).structuredContent;
+  assert.match(compare.changes.join(' '), /info/);
+  await call('restore_revision', { apiFile, number: 1, ...saved.structuredContent });
+  assert.match((await db.read(apiFile)).yaml, /First/);
+  assert.equal(await (await fetch(release.url, { headers: basic })).text(), body);
+  await assert.rejects(db.pool.query('DELETE FROM draft_revisions WHERE api_id=$1', [apiFile]), /Immutable revision/);
   const log = (await call('list_audit_log', { apiFile })).structuredContent.events;
   assert.equal(log.filter(row => row.action === 'save_openapi').length, 1);
   assert.equal(log.find(row => row.action === 'save_openapi').actor, 'web:basic:alice');
@@ -201,6 +210,10 @@ test('web and MCP roles filter the catalog, guard every action and follow stable
   await denied('read_openapi', {});
   assert.equal((await call('read_openapi', { apiFile })).content[0].text, yaml);
   await denied('read_openapi', { apiFile: 'Secret/private.yaml' });
+  assert.equal((await call('list_revisions', { apiFile })).structuredContent.revisions.length, 1);
+  await denied('read_revision', { apiFile: 'Secret/private.yaml', number: 1 });
+  await denied('compare_revisions', { apiFile: 'Secret/private.yaml', from: 1, to: 1 });
+  await denied('restore_revision', { apiFile, number: 1, revision: tag.slice(1,-1) });
   await denied('create_api', { apiFile: 'Ops/new.yaml' });
   await denied('save_openapi', { apiFile, yaml, revision: tag.slice(1,-1) });
   await denied('set_namespace_roles', { namespace: 'Ops', subject, role: 'admin' });
@@ -211,6 +224,9 @@ test('web and MCP roles filter the catalog, guard every action and follow stable
   const path = '/apis/' + encodeURIComponent(apiFile);
   for (const suffix of ['/draft','/releases']) assert.equal((await read('/apis/Secret%2Fprivate.yaml' + suffix)).status, 403);
   const headers = { ...bob, origin: base, 'if-match': tag };
+  assert.equal((await read(path + '/revisions/1')).status, 200);
+  assert.equal((await read('/apis/Secret%2Fprivate.yaml/revisions')).status, 403);
+  assert.equal((await fetch(base + path + '/revisions/1/restore', { method: 'POST', headers })).status, 403);
   assert.equal((await fetch(base + path + '/draft', { method: 'PUT', headers, body: yaml })).status, 403);
   assert.equal((await fetch(base + path + '/releases', { method: 'POST', headers })).status, 403);
   const link = '/published/Ops%2Forders.yaml/1.yaml';
