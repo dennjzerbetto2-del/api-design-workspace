@@ -53,7 +53,7 @@ con un database di prova separato e vuoto. Il test scrive dati persistenti.
 ### Autenticazione indipendente
 
 Scegli una modalità per servizio. Le variabili mancanti o modalità
-sconosciute bloccano l'avvio. Ogni identità ammessa ha accesso all'intero
+sconosciute bloccano l'avvio. Prima di attivare i ruoli ogni identità ammessa ha accesso all'intero
 catalogo, incluse scrittura e pubblicazione. Il controllo web si applica
 anche a documentazione, versioni pubblicate, risorse statiche ed endpoint GUI.
 `WEB_AUTH=none` disabilita il controllo web. MCP su stdio resta locale
@@ -86,6 +86,73 @@ https e limitare i tentativi di accesso. Configura `WEB_ORIGIN` anche sul
 processo MCP per generare i link pubblicati corretti. Tieni i segreti fuori
 dal codice e usa credenziali separate e casuali per i due servizi.
 
+### Ruoli e permessi per namespace
+
+Per attivare il controllo configura l'autenticazione e `RBAC_ADMINS` con un
+array JSON di amministratori globali. Usa lo stesso elenco per GUI, MCP HTTP
+e stdio. Aggiorna tutti i processi prima di attivare i ruoli. Esempio
+con due utenti web e due client MCP, sostituendo i segnaposto con segreti
+distinti prima dell'avvio.
+
+```dotenv
+WEB_AUTH=basic
+WEB_ACCOUNTS={"anna":"<password-anna>","luca":"<password-luca>"}
+MCP_AUTH=apikey
+MCP_ACCOUNTS={"gestore":"<chiave-gestore>","report":"<chiave-report>"}
+RBAC_ADMINS=["web:basic:anna","mcp:apikey:gestore"]
+```
+
+**L'attivazione viene registrata nel database**. Una volta attivata, omettere
+`RBAC_ADMINS` non ripristina l'accesso libero. Per recuperare l'accesso
+amministrativo correggi l'elenco nell'ambiente e riavvia i servizi.
+L'accesso anonimo non ha ruoli. Prima dell'attivazione rimane valido il
+comportamento originale. Il controllo si applica ai servizi dell'applicazione.
+Limita separatamente l'accesso diretto al database, ai file e al processo.
+
+| Identità verificata | Formato per le assegnazioni |
+|---|---|
+| Basic | `web:basic:anna` o `mcp:basic:anna` |
+| API key | `web:apikey:nome` o `mcp:apikey:nome`. La chiave singola usa il nome `default` |
+| OpenID Connect | `oidc:<iss>#<sub>` dai claim verificati. La stessa coppia identifica il medesimo soggetto sui due servizi |
+| MCP stdio | `stdio:local`, condiviso dai processi locali abilitati |
+
+Gli oggetti JSON `WEB_ACCOUNTS` e `MCP_ACCOUNTS` associano un nome a una
+password o a una chiave, in base alla modalità scelta, e sostituiscono le
+credenziali singole. Non riutilizzare i nomi per persone diverse. Una
+rotazione del segreto conserva i ruoli associati al nome.
+
+Dalla GUI apri **Ruoli e permessi**, seleziona il namespace, inserisci
+l'identità e scegli il ruolo. **Modifica** sostituisce l'assegnazione,
+**Revoca** rimuove l'accesso. Ogni identità riceve un solo ruolo per
+namespace. I controlli si applicano a ogni richiesta, la GUI si riallinea
+automaticamente. Senza assegnazione il namespace è escluso dal catalogo.
+Le revoche non possono ritirare copie già scaricate.
+
+| Ruolo | Permessi cumulativi |
+|---|---|
+| `viewer` | Consulta YAML, anteprima, cronologia e versioni pubblicate |
+| `editor` | Crea, importa e modifica bozze e singoli elementi OpenAPI |
+| `publisher` | Pubblica versioni immutabili |
+| `admin` | Gestisce ruoli e descrizione. Per spostare un'API serve questo ruolo su entrambi i namespace |
+
+Gli amministratori globali hanno accesso completo e sono gli unici che
+possono creare, rinominare o eliminare namespace. La rinomina conserva le
+assegnazioni, l'eliminazione le cancella. Gli URL pubblicati rimangono
+stabili e seguono le autorizzazioni della destinazione. La radice Generale
+ha permessi propri. Specifica `apiFile` nelle chiamate MCP quando la bozza
+predefinita non è accessibile.
+
+| Strumento MCP | Argomenti |
+|---|---|
+| `my_permissions` | Nessuno. Restituisce identità, stato e ruoli visibili |
+| `list_namespace_roles` | `namespace` |
+| `set_namespace_roles` | `namespace`, `subject`, `role` |
+| `revoke_namespace_roles` | `namespace`, `subject` |
+
+Per Generale usa `"namespace":""`. Per concedere al client report la
+lettura di Provisioning usa `set_namespace_roles` con
+`{"namespace":"Provisioning","subject":"mcp:apikey:report","role":"viewer"}`.
+
 ### Repository e namespace
 
 Ogni namespace può contenere più file YAML. **Menu a sinistra** mostra i
@@ -103,7 +170,7 @@ In **Nuova API** scegli una destinazione esistente o scrivi un nome nuovo.
 Se manca, il namespace viene creato insieme alla bozza. Lascia vuoto il campo per Generale.
 Sono ammessi da 1 a 64 caratteri ASCII, con una lettera o cifra iniziale,
 poi lettere, cifre, trattini o underscore. Le maiuscole sono significative.
-Il raggruppamento è logico in SQLite e non introduce permessi di accesso.
+I ruoli per namespace sono disponibili su entrambi i database.
 
 In **Gestione namespace** scegli **+ Nuovo namespace** per creare un gruppo
 vuoto oppure seleziona un gruppo per cambiarne nome o descrizione (massimo

@@ -97,6 +97,7 @@ test('MCP checks JWT signature, issuer, expiration, audience and scope', async t
   const bad = await sign((await generateKeyPair('RS256')).privateKey, {});
   assert.equal((await fetch(base + '/mcp', { method: 'POST', headers: { authorization: 'Bearer ' + bad } })).status, 401);
   const call = await connect(t, base, { authorization: 'Bearer ' + await sign(privateKey, {}) });
+  assert.equal((await call('my_permissions')).structuredContent.principal, 'oidc:' + issuer + '#user');
   assert.match((await call('list_apis')).content[0].text, /openapi.yaml/);
 });
 
@@ -159,4 +160,110 @@ test('PostgreSQL shares revisions, namespaces and immutable publications across 
   assert.equal((await db.history(apiFile))[0].version, 1);
   assert.equal(await (await fetch(release.url, { headers: basic })).text(), body);
   await assert.rejects(db.pool.query('UPDATE releases SET yaml=$1 WHERE id=$2', ['bad',apiFile]), /Immutable/);
+});
+
+test('web and MCP roles filter the catalog, guard every action and follow stable links', async t => {
+  const db = local(t);
+  const apiFile = 'Ops/orders.yaml';
+  const yaml = db.read('openapi.yaml').yaml;
+  const tag = await db.create(apiFile, yaml);
+  await db.publish(apiFile, tag);
+  await db.create('Secret/private.yaml', yaml);
+  const env = {
+    RBAC_ADMINS: '["web:basic:alice","mcp:apikey:root"]',
+    WEB_AUTH: 'basic', WEB_ACCOUNTS: JSON.stringify({ alice: 'example', bob: 'reader' }),
+    MCP_AUTH: 'apikey', MCP_ACCOUNTS: JSON.stringify({ root: 'admin-key', agent: 'test-only' })
+  };
+  const base = await serve(t, createApp(db, env));
+  const remote = await serve(t, mcpApp(db, env));
+  const admin = await connect(t, remote, { 'x-api-key': 'admin-key' });
+  const call = await connect(t, remote, key);
+  const bob = { authorization: 'Basic ' + Buffer.from('bob:reader').toString('base64') };
+  const post = (path, data, who = basic) => fetch(base + path, { method: 'POST',
+    headers: { ...who, origin: base, 'content-type': 'application/json' }, body: JSON.stringify(data) });
+  const read = path => fetch(base + path, { headers: bob });
+  const subject = 'mcp:apikey:agent';
+  const grant = role => post('/roles/set', { space: 'Ops', subject, role });
+  const denied = async (name, args) => assert.rejects(call(name, args), /Accesso negato/);
+  assert.deepEqual(JSON.parse((await call('list_apis')).content[0].text), []);
+  assert.equal((await call('my_permissions')).structuredContent.principal, subject);
+  assert.equal((await post('/roles/set', { space: 'Ops', subject, role: 'admin' }, bob)).status, 403);
+  assert.equal((await grant('viewer')).status, 200);
+  assert.equal((await grant('invalid')).status, 400);
+  assert.deepEqual(JSON.parse((await call('list_apis')).content[0].text), [apiFile]);
+  await denied('read_openapi', {});
+  assert.equal((await call('read_openapi', { apiFile })).content[0].text, yaml);
+  await denied('read_openapi', { apiFile: 'Secret/private.yaml' });
+  await denied('create_api', { apiFile: 'Ops/new.yaml' });
+  await denied('save_openapi', { apiFile, yaml, revision: tag.slice(1,-1) });
+  await denied('set_namespace_roles', { namespace: 'Ops', subject, role: 'admin' });
+  await admin('set_namespace_roles', { namespace: 'Ops', subject: 'web:basic:bob', role: 'viewer' });
+  assert.equal((await admin('list_namespace_roles', { namespace: 'Ops' })).structuredContent.grants.length, 2);
+  assert.deepEqual(await (await read('/apis')).json(), [apiFile]);
+  assert.equal((await read('/openapi.yaml')).status, 403);
+  const path = '/apis/' + encodeURIComponent(apiFile);
+  for (const suffix of ['/draft','/releases']) assert.equal((await read('/apis/Secret%2Fprivate.yaml' + suffix)).status, 403);
+  const headers = { ...bob, origin: base, 'if-match': tag };
+  assert.equal((await fetch(base + path + '/draft', { method: 'PUT', headers, body: yaml })).status, 403);
+  assert.equal((await fetch(base + path + '/releases', { method: 'POST', headers })).status, 403);
+  const link = '/published/Ops%2Forders.yaml/1.yaml';
+  assert.equal((await read(link)).status, 200);
+  await grant('editor');
+  const created = (await call('create_api', { apiFile: 'Ops/new.yaml' })).structuredContent;
+  await denied('publish_api', created);
+  await grant('publisher');
+  await call('publish_api', created);
+  await grant('admin');
+  await denied('move_api', { apiFile, destination: 'Secret' });
+  await admin('set_namespace_roles', { namespace: 'Secret', subject, role: 'admin' });
+  await call('move_api', { apiFile, destination: 'Secret' });
+  assert.equal((await read(link)).status, 403);
+  assert.equal((await read('/docs/Ops%2Forders.yaml/1')).status, 403);
+  assert.equal((await fetch(base + link, { headers: basic })).status, 200);
+  await admin('rename_namespace', { name: 'Ops', newName: 'Renamed' });
+  assert.deepEqual(await (await read('/apis')).json(), ['Renamed/new.yaml']);
+  await admin('revoke_namespace_roles', { namespace: 'Renamed', subject: 'web:basic:bob' });
+  assert.deepEqual(await (await read('/apis')).json(), []);
+  const anonymous = await serve(t, createApp(db, {}));
+  assert.deepEqual(await (await fetch(anonymous + '/apis')).json(), []);
+});
+
+test('PostgreSQL grants survive new connections, follow renames and invalidate stale operations', {
+  skip: !process.env.TEST_DATABASE_URL
+}, async t => {
+  const { Pool } = await import('pg');
+  const { scoped } = await import('./permissions.js');
+  const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL });
+  const schema = 'rbac_' + crypto.randomUUID().replaceAll('-', '');
+  await pool.query('CREATE SCHEMA ' + schema);
+  const stores = [];
+  t.after(async () => {
+    await Promise.all(stores.map(db => db.pool.end()));
+    await pool.query('DROP SCHEMA ' + schema + ' CASCADE');
+    await pool.end();
+  });
+  const url = new URL(process.env.TEST_DATABASE_URL);
+  url.searchParams.set('options', '-c search_path=' + schema);
+  const env = { DB_DRIVER: 'postgres', DATABASE_URL: url.href, RBAC_ADMINS: '["stdio:local"]' };
+  const db = await openCatalog(env);
+  stores.push(db);
+  const owner = scoped(db, 'stdio:local', ['stdio:local']);
+  await owner.manage('create_namespace', { name: 'Team' });
+  await owner.permissions('set', { space: 'Team', subject: 'web:basic:bob', role: 'editor' });
+  const second = await openCatalog({ ...env, RBAC_ADMINS: undefined });
+  stores.push(second);
+  const user = scoped(second, 'web:basic:bob', []);
+  const yaml = (await owner.read('openapi.yaml')).yaml;
+  await user.create('Team/test.yaml', yaml);
+  await owner.manage('rename_namespace', { name: 'Team', newName: 'New' });
+  assert.deepEqual(await user.list(), ['New/test.yaml']);
+  await assert.rejects(user.read('openapi.yaml'), { status: 403 });
+  const stale = Object.create(second);
+  stale.permissionStamp = (await second.permissions('web:basic:bob')).stamp;
+  await owner.permissions('revoke', { space: 'New', subject: 'web:basic:bob' });
+  await assert.rejects(stale.create('New/stale.yaml', yaml), { status: 409 });
+  await assert.rejects(user.read('New/test.yaml'), { status: 403 });
+  await assert.rejects(owner.permissions('set', {
+    space: 'Team2', role: 'viewer', subject: 'web:basic:bob'
+  }), { status: 404 });
 });

@@ -562,3 +562,26 @@ test('legacy SQLite paths migrate once and retain releases after restart', t => 
   assert.equal(next.release('New/x.yaml', 1), 'snapshot');
   assert.equal(next.read('New/x.yaml').yaml, 'current');
 });
+
+test('stdio respects persisted root grants and revocation without restarting', async t => {
+  const { catalog, client, call } = await workspace(t);
+  const subject = 'stdio:local';
+  catalog.permissions(null, true);
+  assert.equal(JSON.parse(await call('my_permissions')).principal, subject);
+  assert.deepEqual(JSON.parse(await call('list_apis')), []);
+  catalog.assign('', subject, 'viewer');
+  assert.match(await call('read_openapi'), /Workspace Catalog/);
+  const read = await client.callTool({ name: 'read_openapi' });
+  const result = await client.callTool({ name: 'update_endpoint', arguments: {
+    revision: read.structuredContent.revision, path: '/projects', method: 'get', changes: { summary: 'Denied' }
+  } });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /Accesso negato/);
+  catalog.assign('', subject, null);
+  await assert.rejects(call('read_openapi'), /Accesso negato/);
+  catalog.manage('create_namespace', { name: 'Old' });
+  catalog.assign('Old', subject, 'admin');
+  catalog.manage('delete_namespace', { name: 'Old' });
+  catalog.manage('create_namespace', { name: 'Old' });
+  assert.deepEqual(JSON.parse(await call('list_namespaces')).namespaces, []);
+});

@@ -1,3 +1,4 @@
+import { schema, checkStamp, administrators } from './permissions.js';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { revision, validateContract, SaveError } from './contract.js';
@@ -11,6 +12,7 @@ export class Catalog {
     this.db = new DatabaseSync(location);
     this.db.exec(`
       PRAGMA busy_timeout = 5000;
+      ${schema}
       CREATE TABLE IF NOT EXISTS drafts (
         name TEXT PRIMARY KEY, yaml TEXT NOT NULL, tag TEXT NOT NULL
       );
@@ -43,6 +45,7 @@ export class Catalog {
   transaction(run) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      this.verifyPermissions();
       const result = run();
       this.db.exec('COMMIT');
       return result;
@@ -50,6 +53,39 @@ export class Catalog {
       this.db.exec('ROLLBACK');
       throw error;
     }
+  }
+
+  permissions(principal, activate) {
+    if (activate && !this.db.prepare('SELECT 1 FROM permission_state').get()) this.db.prepare('INSERT OR IGNORE INTO permission_state VALUES (1,?)').run(crypto.randomUUID());
+    const stamp = this.db.prepare('SELECT stamp FROM permission_state').get()?.stamp ?? null;
+    const grants = principal && stamp ? this.db.prepare('SELECT space,role FROM namespace_roles WHERE principal=?').all(principal) : [];
+    return { stamp, grants };
+  }
+
+  verifyPermissions(expected = this.permissionStamp) {
+    if (expected !== undefined) checkStamp(expected, this.db.prepare('SELECT stamp FROM permission_state').get()?.stamp);
+  }
+
+  publicationPath(id) {
+    return this.db.prepare('SELECT path FROM drafts WHERE name=?').get(id)?.path;
+  }
+
+  assignments(space) {
+    return this.db.prepare('SELECT principal AS subject,role FROM namespace_roles WHERE space=? ORDER BY principal').all(space);
+  }
+
+  assign(space, principal, role) {
+    this.transaction(() => {
+      if (space && !this.db.prepare('SELECT 1 FROM namespaces WHERE name=?').get(space))
+        throw new SaveError(404, 'Namespace inesistente');
+      if (role) this.db.prepare('INSERT OR REPLACE INTO namespace_roles VALUES (?,?,?)').run(space, principal, role);
+      else this.db.prepare('DELETE FROM namespace_roles WHERE space=? AND principal=?').run(space, principal);
+      this.bumpPermissions();
+    });
+  }
+
+  bumpPermissions() {
+    this.db.prepare('UPDATE permission_state SET stamp=?').run(crypto.randomUUID());
   }
 
   defaultPath() {
@@ -75,6 +111,7 @@ export class Catalog {
     const valid = value => typeof value === 'string' && namespacePattern.test(value);
     const exists = value => this.db.prepare('SELECT 1 FROM namespaces WHERE name=?').get(value);
     return this.transaction(() => {
+      this.bumpPermissions();
       if (action === 'move_api') {
         if (typeof apiFile !== 'string' || !filename.test(apiFile) || (destination !== '' && !valid(destination)))
           throw new SaveError(400, 'Percorso non valido');
@@ -99,6 +136,7 @@ export class Catalog {
         case 'rename_namespace':
           if (!valid(newName)) throw new SaveError(400, 'Nuovo nome non valido');
           if (exists(newName)) throw new SaveError(409, 'Namespace già presente');
+          this.db.prepare('UPDATE namespace_roles SET space=? WHERE space=?').run(newName,name);
           this.db.prepare('UPDATE namespaces SET name=? WHERE name=?').run(newName, name);
           this.db.prepare("UPDATE drafts SET path=? || substr(path,instr(path,'/')) WHERE substr(path,1,instr(path,'/')-1)=?")
             .run(newName, name);
@@ -106,6 +144,7 @@ export class Catalog {
         case 'delete_namespace':
           if (this.db.prepare("SELECT 1 FROM drafts WHERE substr(path,1,instr(path,'/')-1)=?").get(name))
             throw new SaveError(409, 'Sposta prima tutte le API del namespace');
+          this.db.prepare('DELETE FROM namespace_roles WHERE space=?').run(name);
           this.db.prepare('DELETE FROM namespaces WHERE name=?').run(name);
           break;
         default: throw new SaveError(400, 'Operazione non valida');
@@ -138,8 +177,8 @@ export class Catalog {
   async save(name, yaml, expected) {
     await validateContract(yaml);
     const tag = revision(this.read(name).id + '\0' + yaml);
-    const result = this.db.prepare('UPDATE drafts SET yaml=?, tag=? WHERE path=? AND tag=?')
-      .run(yaml, tag, name, expected);
+    const result = this.transaction(() => this.db.prepare('UPDATE drafts SET yaml=?, tag=? WHERE path=? AND tag=?')
+      .run(yaml, tag, name, expected));
     if (!result.changes) throw new SaveError(412, 'Revision conflict. Read the draft again.');
     return tag;
   }
@@ -149,10 +188,10 @@ export class Catalog {
     if (draft.tag !== expected) throw new SaveError(412, 'Revision conflict');
     await validateContract(draft.yaml);
     // Compare and snapshot in one statement, even across GUI and MCP processes.
-    const result = this.db.prepare(`INSERT INTO releases(name, version, yaml, tag)
+    const result = this.transaction(() => this.db.prepare(`INSERT INTO releases(name, version, yaml, tag)
       SELECT name, (SELECT coalesce(max(version),0)+1 FROM releases WHERE name=?), yaml, tag
       FROM drafts WHERE path=? AND tag=? ON CONFLICT(name, tag) DO NOTHING
-      RETURNING name AS id, version, created`).get(draft.id, name, expected);
+      RETURNING name AS id, version, created`).get(draft.id, name, expected));
     if (!result) {
       if (this.read(name).tag !== expected) throw new SaveError(412, 'Revision conflict');
       throw new SaveError(409, 'Versione già pubblicata');
@@ -176,12 +215,17 @@ export class Catalog {
 }
 
 export async function openCatalog(env = process.env) {
+  const admins = administrators(env);
+  let store;
   switch (env.DB_DRIVER ?? 'sqlite') {
-    case 'sqlite': return new Catalog(env.SQLITE_PATH);
+    case 'sqlite': store = new Catalog(env.SQLITE_PATH); break;
     case 'postgres': {
       const { PostgresCatalog } = await import('./postgres.js');
-      return new PostgresCatalog(env.DATABASE_URL).init();
+      store = await new PostgresCatalog(env.DATABASE_URL).init();
+      break;
     }
     default: throw Error('DB_DRIVER deve essere sqlite o postgres');
   }
+  if (admins.length) await store.permissions(null, true);
+  return store;
 }

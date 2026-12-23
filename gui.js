@@ -1,3 +1,4 @@
+import { scoped, administrators } from './permissions.js';
 import { Worker } from 'node:worker_threads';
 import express from 'express';
 import { webAuth, originGuard } from './auth.js';
@@ -8,51 +9,58 @@ export function createApp(catalog = new Catalog(), env = process.env, provider) 
   const app = express();
   app.use(originGuard(env.WEB_ORIGIN, true));
   webAuth(app, env, provider);
+  const admins = administrators(env);
+  app.use((req, res, next) => {
+    req.store = scoped(catalog, req.principal, admins);
+    next();
+  });
   const plain = express.text({ limit: '1mb' });
-  app.get('/repository', async (_, res) => res.set('Cache-Control', 'no-store').json({
-    entries: await catalog.entries(), namespaces: await catalog.namespaces()
-  }));
+  app.get('/repository', async (req, res) => res.set('Cache-Control', 'no-store').json(await req.store.repository()));
+  app.post('/roles/:action', express.json({ limit: '4kb' }), async (req, res) => {
+    res.json(await req.store.permissions(req.params.action, req.body || {}));
+  });
   app.post('/repository/:action', express.json({ limit: '4kb' }), async (req, res) => {
     if (!req.body || typeof req.body !== 'object') return res.sendStatus(400);
-    res.json(await catalog.manage(req.params.action, req.body));
+    res.json(await req.store.manage(req.params.action, req.body));
   });
-  app.get('/apis', async (_, res) => res.set('Cache-Control', 'no-store').json(await catalog.list()));
+  app.get('/apis', async (req, res) => res.set('Cache-Control', 'no-store').json(await req.store.list()));
   app.post('/apis/:name', plain, async (req, res) => {
     if (!req.is('text/plain')) return res.sendStatus(415);
-    await catalog.create(req.params.name, req.body);
+    await req.store.create(req.params.name, req.body);
     res.sendStatus(201);
   });
   const drafts = ['/openapi.yaml', '/apis/:name/draft'];
   app.get(drafts, async (req, res) => {
-    const { yaml, tag, id } = await catalog.read(req.params.name ?? await catalog.defaultPath());
+    const { yaml, tag, id } = await req.store.read(req.params.name ?? await req.store.defaultPath());
     res.set('X-Api-Id', id).set('Cache-Control', 'no-store').set('ETag', tag).type('text/plain').send(yaml);
   });
   app.put(drafts, plain, async (req, res) => {
     if (!req.is('text/plain')) return res.sendStatus(415);
     if (!req.get('if-match')) return res.sendStatus(428);
-    const tag = await catalog.save(req.params.name ?? await catalog.defaultPath(), req.body, req.get('if-match'));
+    const tag = await req.store.save(req.params.name ?? await req.store.defaultPath(), req.body, req.get('if-match'));
     res.set('ETag', tag).status(204).end();
   });
   app.get('/apis/:name/releases', async (req, res) => {
-    res.set('Cache-Control', 'no-store').json(await catalog.history(req.params.name));
+    res.set('Cache-Control', 'no-store').json(await req.store.history(req.params.name));
   });
   app.post('/apis/:name/releases', async (req, res) => {
     if (!req.get('if-match')) return res.sendStatus(428);
-    await catalog.publish(req.params.name, req.get('if-match'));
+    await req.store.publish(req.params.name, req.get('if-match'));
     res.sendStatus(201);
   });
   app.get('/published/:name/:version.yaml', async (req, res) => {
     res.set('X-Content-Type-Options', 'nosniff').type('text/plain')
-      .send(await catalog.published(req.params.name, req.params.version));
+      .send(await req.store.published(req.params.name, req.params.version));
   });
   app.get('/docs/:name/:version', async (req, res) => {
-    await catalog.published(req.params.name, req.params.version);
+    await req.store.published(req.params.name, req.params.version);
     res.sendFile(import.meta.dirname + '/docs.html');
   });
   app.post('/apis/:name/review', plain, async (req, res) => {
     if (!req.is('text/plain')) return res.sendStatus(415);
     await validateContract(req.body);
-    const previous = req.query.version ? await catalog.release(req.params.name, req.query.version) : null;
+    await req.store.read(req.params.name);
+    const previous = req.query.version ? await req.store.release(req.params.name, req.query.version) : null;
     // Keep user-defined schema patterns and compilation off the HTTP event loop.
     const worker = new Worker(new URL('./review-worker.js', import.meta.url), {
       execArgv: [], workerData: { text: req.body, previous }, resourceLimits: { maxOldGenerationSizeMb: 128 }
@@ -82,7 +90,10 @@ export function createApp(catalog = new Catalog(), env = process.env, provider) 
     app.get('/' + asset, (_, res) => res.sendFile(import.meta.dirname + '/' + asset));
   }
   app.get('/', async (req, res) => {
-    const path = await catalog.defaultPath();
+    const visible = await req.store.list();
+    if (!visible.length) return res.sendFile(import.meta.dirname + '/index.html');
+    const preferred = await catalog.defaultPath();
+    const path = visible.includes(preferred) ? preferred : visible[0];
     if (!req.query.api && path !== 'openapi.yaml') return res.redirect('/?api=' + encodeURIComponent(path));
     res.sendFile(import.meta.dirname + '/index.html');
   });
