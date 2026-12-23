@@ -30,6 +30,13 @@
   .workspace .primary { background:#126355; color:white }
   #grants { padding:0; list-style:none; overflow-wrap:anywhere }
   #grants li { padding:10px 0; border-top:1px solid #dae5ef }
+  #accountControls { border:0; padding:0; min-width:0; margin:0 0 18px }
+  #directoryPanel select { width:100%; padding:8px; border:1px solid #bacbd8; border-radius:6px; font:14px system-ui }
+  #directoryPanel option { padding:4px }
+  #accountId { overflow-wrap:anywhere; color:#536678; font:12px monospace }
+  #secretBox { background:#fff3d4; padding:1px 12px; margin-bottom:16px }
+  #secretBox input { min-width:0 }
+  #removeAccount { color:#9a2618 }
   #roleDialog select { padding:8px; max-width:100% }
   #identity { overflow-wrap:anywhere }
   #spaceDialog select { padding:8px; max-width:100%; min-width:0 }
@@ -90,6 +97,7 @@
   <label>Namespace <select id="namespace"></select></label>
   <select id="apiFile" aria-label="API selezionata"></select>
   <span id="identity" hidden></span>
+  <button class="action" id="directory" hidden>Utenti e API key</button>
   <button class="action" id="roles" hidden>Ruoli e permessi</button>
   <button class="action" id="manageSpaces">Gestione namespace</button>
   <button class="action" id="newApi">Nuova API</button>
@@ -107,13 +115,41 @@
 <button class="action" id="logout" hidden>Esci</button>
 <output role="status">Caricamento…</output>
 </header>
+<dialog class="workspace" id="directoryPanel" aria-labelledby="accountTitle">
+  <h2 id="accountTitle">Utenti e API key</h2>
+  <fieldset id="accountControls">
+    <label>Tipo di identità<select id="accountType"><option value="user">Utenti locali</option><option value="key">API key</option></select></label>
+    <form id="createIdentity">
+      <label>Nome nuovo account<input id="accountName" maxlength="64" required pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]{0,63}" autocomplete="off"></label>
+      <button class="primary" id="createAccount">Crea utente</button>
+    </form>
+    <p id="accountStatus" role="status"></p>
+    <div id="secretBox" hidden>
+      <label>Copia ora la credenziale. Non sarà mostrata di nuovo.
+        <input id="issuedSecret" readonly autocomplete="off" onclick="this.select()">
+      </label>
+    </div>
+    <select aria-label="Account registrati" id="accountList" size="5"></select>
+    <div id="accountActions" hidden>
+      <p id="accountId"></p>
+      <div class="spaceActions">
+        <button id="assignAccount" class="primary">Assegna ruoli</button>
+        <button id="renameAccount">Rinomina</button>
+        <button id="toggleAccount">Sospendi</button>
+        <button id="rotate">Reimposta password</button>
+        <button id="removeAccount">Elimina utente</button>
+      </div>
+    </div>
+  </fieldset>
+  <button id="closeDirectory" onclick="this.closest('dialog').close()">Chiudi</button>
+</dialog>
 <dialog class="workspace" id="roleDialog" aria-labelledby="roleTitle">
   <h2 id="roleTitle">Ruoli e permessi</h2>
   <label>Namespace dei permessi<select id="roleSpace"></select></label>
   <ul id="grants"></ul>
   <p role="status" id="roleStatus"></p>
   <form id="roleForm">
-    <label>Identità<input id="subject" required maxlength="512" placeholder="web:basic:anna"></label>
+    <label>Identità<datalist id="accountOptions"></datalist><input list="accountOptions" id="subject" required maxlength="512" placeholder="web:basic:anna"></label>
     <label>Ruolo<select id="role">
       <option value="viewer">Lettore · consulta</option>
       <option value="editor">Editor · crea e modifica bozze</option>

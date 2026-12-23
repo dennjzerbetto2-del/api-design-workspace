@@ -8,14 +8,17 @@ import { validateContract, SaveError } from './contract.js';
 export function createApp(catalog = new Catalog(), env = process.env, provider) {
   const app = express();
   app.use(originGuard(env.WEB_ORIGIN, true));
-  webAuth(app, env, provider);
+  webAuth(app, env, provider, catalog);
   const admins = administrators(env);
   app.use((req, res, next) => {
-    req.store = scoped(catalog, req.principal, admins);
+    req.store = scoped(catalog, req.principal, admins, req.generation);
     next();
   });
   const plain = express.text({ limit: '1mb' });
   app.get('/repository', async (req, res) => res.set('Cache-Control', 'no-store').json(await req.store.repository()));
+  app.post('/directory/:action', express.json({ limit: '4kb' }), async (req, res) => {
+    res.set('Cache-Control', 'no-store').json(await req.store.directory(req.params.action, req.body || {}));
+  });
   app.post('/roles/:action', express.json({ limit: '4kb' }), async (req, res) => {
     res.json(await req.store.permissions(req.params.action, req.body || {}));
   });
@@ -86,7 +89,7 @@ export function createApp(catalog = new Catalog(), env = process.env, provider) 
   app.use('/yaml', express.static(import.meta.dirname + '/node_modules/yaml/browser'));
   app.use('/ui', express.static(import.meta.dirname + '/node_modules/swagger-ui-dist'));
   app.use('/ace', express.static(import.meta.dirname + '/node_modules/ace-builds/src-min-noconflict'));
-  for (const asset of ['preview.js', 'schema-form.js', 'workspace-ui.js', 'path-refs.js', 'operation.js', 'globals.js', 'forms.js', 'models.js', 'forms.css', 'designer.js', 'designer.css', 'sections.js']) {
+  for (const asset of ['directory.js', 'preview.js', 'schema-form.js', 'workspace-ui.js', 'path-refs.js', 'operation.js', 'globals.js', 'forms.js', 'models.js', 'forms.css', 'designer.js', 'designer.css', 'sections.js']) {
     app.get('/' + asset, (_, res) => res.sendFile(import.meta.dirname + '/' + asset));
   }
   app.get('/', async (req, res) => {

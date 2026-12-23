@@ -1,7 +1,13 @@
+import { identityAction, managed, active } from './identities.js';
 import { SaveError } from './contract.js';
 
 export const roles = ['viewer', 'editor', 'publisher', 'admin'];
 export const schema = `
+  CREATE TABLE IF NOT EXISTS identities (
+    subject TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1, generation TEXT NOT NULL, verifier TEXT NOT NULL UNIQUE,
+    UNIQUE(kind, name)
+  );
   CREATE TABLE IF NOT EXISTS namespace_roles (
     space TEXT NOT NULL, principal TEXT NOT NULL, role TEXT NOT NULL,
     PRIMARY KEY(space, principal)
@@ -26,9 +32,10 @@ export function checkStamp(expected, actual) {
 
 // A single operation uses one version of the grants. Writes check it again
 // inside the catalog transaction. Reads discard results if the policy changed.
-export function scoped(store, principal, admins) {
+export function scoped(store, principal, admins, generation) {
   async function policy() {
     const { stamp, grants } = await store.permissions(principal, admins.length > 0);
+    if (managed(principal) && (!stamp || !await active(store, principal, generation))) denied();
     const global = !stamp || (!!principal && admins.includes(principal));
     const assigned = new Map(grants.map(row => [row.space, row.role]));
     const role = space => global ? 'admin' : assigned.get(space);
@@ -92,6 +99,11 @@ export function scoped(store, principal, admins) {
       else if (!global) denied();
       return db.manage(action, args);
     },
+    async directory(action, args = {}) {
+      const { stamp, global, db } = await policy();
+      if (!stamp || !global) denied();
+      return identityAction(db, action, args);
+    },
     async permissions(action, { space, subject, role }) {
       const { stamp, db, requireRole } = await policy();
       if (!stamp) throw new SaveError(403, 'Configurare RBAC_ADMINS');
@@ -106,6 +118,8 @@ export function scoped(store, principal, admins) {
           subject.length > 512 || subject.includes('\0') || (action === 'set' && !roles.includes(role)))
         throw new SaveError(400, 'Identità o ruolo non valido');
       if (admins.includes(subject)) throw new SaveError(409, 'Amministratore globale configurato esternamente');
+      if (action === 'set' && managed(subject) && !(await db.identityRows('SELECT 1 FROM identities WHERE subject=?', [subject])).length)
+        throw new SaveError(404, 'Identità non trovata');
       await db.assign(space, subject, action === 'set' ? role : null);
       return { space, subject, role: action === 'set' ? role : null };
     }

@@ -8,6 +8,11 @@ const missing = () => { throw new SaveError(404, 'API non trovata'); };
 const conflict = () => { throw new SaveError(412, 'Revision conflict'); };
 const timestamp = `to_char(created AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') AS created`;
 
+function numbered(sql) {
+  let index = 0;
+  return sql.replaceAll('?', () => '$' + ++index);
+}
+
 export class PostgresCatalog {
   constructor(connectionString) {
     if (!connectionString) throw Error('DATABASE_URL obbligatorio per postgres');
@@ -68,6 +73,19 @@ export class PostgresCatalog {
 
   async publicationPath(id) {
     return (await this.pool.query('SELECT path FROM drafts WHERE id=$1', [id])).rows[0]?.path;
+  }
+
+  async identityRows(sql, params) {
+    return (await this.pool.query(numbered(sql), params)).rows;
+  }
+
+  async changeIdentity(sql, params, remove) {
+    return this.write(async db => {
+      const [row] = (await db.query(numbered(sql), params)).rows;
+      if (remove && row) await db.query('DELETE FROM namespace_roles WHERE principal=$1', [row.subject]);
+      if (row) await this.bumpPermissions(db);
+      return row;
+    });
   }
 
   async assignments(space) {
