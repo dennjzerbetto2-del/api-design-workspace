@@ -585,3 +585,52 @@ test('stdio respects persisted root grants and revocation without restarting', a
   catalog.manage('create_namespace', { name: 'Old' });
   assert.deepEqual(JSON.parse(await call('list_namespaces')).namespaces, []);
 });
+
+test('audit tracks stable API history, filters, pagination, rollback and immutable records', async t => {
+  const { base, catalog, client } = await workspace(t);
+  const invoke = async (name, args) => {
+    const result = await client.callTool({ name, arguments: args });
+    assert.ok(!result.isError, result.content[0].text);
+    return result.structuredContent;
+  };
+  const page = args => invoke('list_audit_log', args);
+  const apiFile = 'Ops/test.yaml';
+  const yaml = catalog.read('openapi.yaml').yaml;
+  const original = await invoke('import_api', { apiFile, yaml });
+  const changed = await invoke('update_endpoint', { ...original, method: 'get', path: '/projects',
+    changes: { summary: 'Never record this value' } });
+  await invoke('publish_api', { apiFile, revision: changed.revision });
+  await invoke('move_api', { apiFile, destination: '' });
+  await invoke('create_api', { apiFile });
+  const history = (await page({ apiFile: 'test.yaml' })).events;
+  assert.deepEqual(history.map(e => e.action), ['move_api','publish_api','update_endpoint','import_api']);
+  assert.ok(history.every(e => e.actor === 'stdio:local' && e.channel === 'MCP stdio' && e.apiId === apiFile));
+  assert.equal(history[1].details.version, 1);
+  assert.equal(history[2].revision, changed.revision);
+  assert.equal(history[2].details.previous, original.revision);
+  assert.match(history[2].details.changes.join(' '), /projects/);
+  assert.doesNotMatch(JSON.stringify(history), /Never record this value/);
+  assert.equal((await page({ apiFile })).events.length, 1);
+  const filters = { actor: 'stdio:local', namespace: 'Ops', apiId: apiFile, limit: 2 };
+  const first = await page(filters);
+  const next = await page({ ...filters, before: first.next });
+  assert.deepEqual([...first.events, ...next.events], history);
+  assert.equal(next.next, null);
+  const draft = catalog.read('test.yaml');
+  const put = body => fetch(base + '/apis/test.yaml/draft', {
+    method: 'PUT', headers: { origin: base, 'if-match': draft.tag }, body
+  });
+  assert.equal((await put(yaml)).status, 204);
+  assert.equal((await put(yaml)).status, 412);
+  const release = await fetch(base + '/published/' + encodeURIComponent(apiFile) + '/1.yaml');
+  assert.equal(release.status, 200);
+  const gui = (await page({ actor: 'anonymous', namespace: '' })).events;
+  assert.deepEqual(gui.map(e => e.action), ['read_version', 'save_openapi']);
+  assert.equal(gui[0].revision, changed.revision);
+  assert.throws(() => catalog.db.exec('DELETE FROM audit_events'), /Immutable audit/);
+  assert.throws(() => catalog.db.exec("UPDATE audit_events SET actor='other'"), /Immutable audit/);
+  catalog.db.exec("CREATE TRIGGER fail_log BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'no audit'); END");
+  const failed = await client.callTool({ name: 'create_api', arguments: { apiFile: 'rollback.yaml' } });
+  assert.ok(failed.isError);
+  assert.ok(!catalog.list().includes('rollback.yaml'));
+});

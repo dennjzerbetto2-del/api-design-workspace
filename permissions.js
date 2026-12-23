@@ -1,3 +1,4 @@
+import { toolContext, auditPage } from './audit.js';
 import { identityAction, managed, active } from './identities.js';
 import { SaveError } from './contract.js';
 
@@ -32,7 +33,14 @@ export function checkStamp(expected, actual) {
 
 // A single operation uses one version of the grants. Writes check it again
 // inside the catalog transaction. Reads discard results if the policy changed.
-export function scoped(store, principal, admins, generation) {
+export function scoped(store, principal, admins, generation, channel = 'GUI') {
+  function track(db, action, fields) {
+    db.auditEvent = { actor: principal || 'anonymous', channel, action: toolContext.getStore() ?? action, ...fields };
+  }
+  async function recordRead(db, path, action, version, draft) {
+    track(db, action, { path, space: group(path), readId: draft?.id, readTag: draft?.tag, details: version ? { version: Number(version) } : {} });
+    await db.recordRead();
+  }
   async function policy() {
     const { stamp, grants } = await store.permissions(principal, admins.length > 0);
     if (managed(principal) && (!stamp || !await active(store, principal, generation))) denied();
@@ -64,13 +72,35 @@ export function scoped(store, principal, admins, generation) {
   }
 
   function file(method, minimum) {
-    return (path, ...args) => run(({ db, requireRole }) => {
-      requireRole(group(path), minimum);
-      return db[method](path, ...args);
+    return (path, ...args) => run(async ({ db, requireRole }) => {
+      const space = group(path);
+      requireRole(space, minimum);
+      if (method === 'create') {
+        track(db, args[1] === 'import' ? 'import_api' : 'create_api', { path, space });
+      } else if (method === 'save') {
+        track(db, 'save_openapi', { path, space });
+      } else if (method === 'publish') {
+        track(db, 'publish_api', { path, space });
+      }
+      const result = await db[method](path, ...args);
+      const tool = toolContext.getStore();
+      if (method === 'read') {
+        const requested = args[0]?.request && args[0].etag !== result.tag;
+        if (requested || ['read_openapi','get_entry','list_entries','list_operations','validate_openapi'].includes(tool))
+          await recordRead(db, path, 'read_openapi', null, result);
+      }
+      if (method === 'release' && tool === 'read_version') await recordRead(db, path, 'read_version', args[0]);
+      return result;
     }, minimum === 'viewer');
   }
   return {
     repository,
+    audit(filters) {
+      return run(({ global }) => {
+        if (!global) denied();
+        return auditPage(store, filters);
+      });
+    },
     async entries() { return (await repository()).entries; },
     async namespaces() { return (await repository()).namespaces; },
     async list() { return (await repository()).entries.map(row => row.path); },
@@ -81,12 +111,14 @@ export function scoped(store, principal, admins, generation) {
     },
     read: file('read', 'viewer'), history: file('history', 'viewer'), release: file('release', 'viewer'),
     create: file('create', 'editor'), save: file('save', 'editor'), publish: file('publish', 'publisher'),
-    published(id, version) {
+    published(id, version, docs = false) {
       return run(async ({ db, requireRole }) => {
         const path = await db.publicationPath(id);
         if (!path) throw new SaveError(404, 'Versione non trovata');
         requireRole(group(path));
-        return db.published(id, version);
+        const yaml = await db.published(id, version);
+        await recordRead(db, path, docs ? 'read_docs' : 'read_version', version);
+        return yaml;
       });
     },
     async manage(action, args) {
@@ -97,11 +129,16 @@ export function scoped(store, principal, admins, generation) {
         requireRole(args.destination, 'admin');
       } else if (action === 'update_namespace') requireRole(args.name, 'admin');
       else if (!global) denied();
+      if (action === 'move_api') {
+        const path = (args.destination ? args.destination + '/' : '') + args.apiFile.split('/').at(-1);
+        track(db, action, { space: group(args.apiFile), destination: args.destination, path, details: { from: args.apiFile } });
+      } else track(db, action, { space: args.name, destination: action === 'rename_namespace' ? args.newName : null });
       return db.manage(action, args);
     },
     async directory(action, args = {}) {
       const { stamp, global, db } = await policy();
       if (!stamp || !global) denied();
+      track(db, action, { identity: true });
       return identityAction(db, action, args);
     },
     async permissions(action, { space, subject, role }) {
@@ -120,6 +157,8 @@ export function scoped(store, principal, admins, generation) {
       if (admins.includes(subject)) throw new SaveError(409, 'Amministratore globale configurato esternamente');
       if (action === 'set' && managed(subject) && !(await db.identityRows('SELECT 1 FROM identities WHERE subject=?', [subject])).length)
         throw new SaveError(404, 'Identità non trovata');
+      const previousRole = (await db.assignments(space)).find(row => row.subject === subject)?.role;
+      track(db, action + '_namespace_roles', { space, details: { subject, previousRole, role: action === 'set' ? role : null } });
       await db.assign(space, subject, action === 'set' ? role : null);
       return { space, subject, role: action === 'set' ? role : null };
     }

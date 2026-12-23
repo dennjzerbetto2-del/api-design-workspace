@@ -11,6 +11,7 @@ export async function workspace(t) {
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = dir + '/openapi.yaml';
   await copyFile('openapi.yaml', file);
+  await copyFile('audit.js', dir + '/audit.js');
   await copyFile('server.js', dir + '/server.js');
   await copyFile('contract.js', dir + '/contract.js');
   await copyFile('sections.js', dir + '/sections.js');

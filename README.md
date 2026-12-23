@@ -212,6 +212,54 @@ Per Generale usa `"namespace":""`. Per concedere al client report la
 lettura di Provisioning usa `set_namespace_roles` con
 `{"namespace":"Provisioning","subject":"mcp:apikey:report","role":"viewer"}`.
 
+### Registro attività
+
+Apri **Registro attività** per vedere gli eventi in ordine dal più recente.
+I filtri si combinano. Inserisci l'identità esatta o il nome di un utente
+locale, il namespace (`/` per Generale) e il percorso corrente del file.
+Seleziona un file nella tabella per cercare tramite ID permanente anche dopo
+spostamenti e rinomine. Il filtro del namespace considera sia l'origine sia
+la destinazione. **Azzera** rimuove i filtri. **Carica altri eventi** scorre
+lo storico senza ripetere righe quando arrivano nuove modifiche.
+
+Con il controllo dei ruoli attivo solo gli amministratori globali possono
+consultare lo storico, che attraversa i namespace. Senza controllo dei ruoli
+chi accede al catalogo può leggere anche il registro. La GUI senza login
+registra `anonymous`, mentre MCP stdio usa `stdio:local`. Per distinguere
+le persone usa credenziali individuali. L'ora è salvata in UTC e visualizzata
+nel fuso del browser. Un nome locale viene conservato al momento dell'evento.
+Per escludere omonimi usa l'identificatore dell'attore.
+
+Il registro contiene le operazioni completate attraverso i servizi GUI,
+MCP HTTP e MCP stdio a partire dall'aggiornamento. Comprende creazione,
+importazione, modifica e pubblicazione di API, lettura delle specifiche e
+delle versioni, apertura della documentazione, gestione di namespace,
+ruoli, utenti e chiavi. Una rinomina genera un evento per il gruppo e uno
+per ciascuna API coinvolta. Sono esclusi tentativi falliti, login, elenchi,
+consultazioni del registro e controlli periodici senza variazioni. Le
+modifiche locali non salvate e le scritture SQL dirette non vengono rilevate.
+
+Ogni modifica e il relativo evento sono salvati nella stessa transazione
+SQLite o PostgreSQL. I trigger bloccano aggiornamenti e cancellazioni del
+registro. Non è prevista una scadenza automatica. Pianifica i backup e
+monitora lo spazio del database. Lo storico riporta identificatori di
+revisione, versione pubblicata e fino a 50 elementi strutturali cambiati
+(`+` aggiunta, `-` rimozione, `~` modifica). Non archivia copie dello YAML,
+valori dei campi, password o segreti delle chiavi. Percorsi, nomi delle
+risorse e identità sono visibili agli utenti autorizzati.
+
+Da MCP usa `list_audit_log`. Gli stessi filtri sono disponibili con
+`POST /audit` in JSON. Esempio per le modifiche e letture del processo locale
+
+```json
+{"actor":"stdio:local","namespace":"Provisioning","apiFile":"Provisioning/orders.yaml","limit":25}
+```
+
+Tutti i campi sono facoltativi. Per Generale usa `"namespace":""`. Puoi
+passare `apiId` al posto di `apiFile`. La risposta contiene `events` e
+`next`. Ripeti la richiesta con `before` uguale a `next` finché `next` è
+nullo. Il limite predefinito è 50 eventi, il massimo 100.
+
 ### Repository e namespace
 
 Ogni namespace può contenere più file YAML. **Menu a sinistra** mostra i
