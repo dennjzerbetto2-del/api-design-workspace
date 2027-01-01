@@ -1,5 +1,5 @@
 import { authenticateLocal, active, managed } from './identities.js';
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import session from 'express-session';
 import memoryStore from 'memorystore';
 import express from 'express';
@@ -17,16 +17,31 @@ function https(value) {
   if (url.protocol !== 'https:' || url.username || url.password) throw Error('È richiesto HTTPS');
   return url;
 }
-// These environment credentials already exist in plaintext configuration; a
-// process-local random HMAC key creates fixed-width comparison values without
-// a reusable unkeyed password hash or expensive work per request.
-const comparisonKey = randomBytes(32);
-function digest(text) {
-  return createHmac('sha256', comparisonKey).update(text).digest();
+// Environment credentials already exist in plaintext configuration. Compare
+// fixed-size representations directly, not password hashes. Include the
+// length so zero padding cannot make trailing NUL code units collide, and
+// encode UTF-16LE so distinct JS strings are never normalized to UTF-8.
+const maxCredentialLength = 16 * 1024;
+function boundedCredential(value) {
+  return typeof value === 'string' && value.length <= maxCredentialLength;
 }
-function equal(value, expected) {
-  return typeof value === 'string' && typeof expected === 'string' &&
-    timingSafeEqual(digest(value), digest(expected));
+function encodedCredential(value) {
+  const bytes = Buffer.alloc(4 + 2 * maxCredentialLength);
+  bytes.writeUInt32LE(value.length);
+  bytes.write(value, 4, 2 * value.length, 'utf16le');
+  return bytes;
+}
+export function equal(value, expected) {
+  if (!boundedCredential(value) || !boundedCredential(expected)) return false;
+  return timingSafeEqual(encodedCredential(value), encodedCredential(expected));
+}
+function validateConfiguredCredential(value) {
+  if (!boundedCredential(value)) throw Error('Credenziali troppo lunghe (massimo 16384 caratteri UTF-16)');
+  return value;
+}
+function basicCredential(name, secret) {
+  if (!name.isWellFormed() || !secret.isWellFormed()) throw Error('Credenziali Unicode non valide');
+  return validateConfiguredCredential('Basic ' + Buffer.from(name + ':' + secret).toString('base64'));
 }
 
 function csrfToken(req) {
@@ -55,16 +70,19 @@ function credentials(env, prefix, mode, db) {
     if (!env.RBAC_ADMINS) throw Error('Configurare RBAC_ADMINS per managed');
     if (env[prefix + '_USER']?.includes(':')) throw Error('Nome utente non valido');
     const initial = env[prefix + '_USER'] || env[prefix + '_PASSWORD']
-      ? 'Basic ' + Buffer.from(required(env, prefix + '_USER') + ':' + required(env, prefix + '_PASSWORD')).toString('base64') : null;
+      ? basicCredential(required(env, prefix + '_USER'), required(env, prefix + '_PASSWORD')) : null;
     const initialKey = env[prefix + '_API_KEY'];
+    if (initialKey !== undefined) validateConfiguredCredential(initialKey);
+    const initialBasicBuffer = initial && encodedCredential(initial);
+    const initialKeyBuffer = initialKey && encodedCredential(initialKey);
     return async (req, formKey, formBasic) => {
       const key = formKey ?? req.get('x-api-key');
       if (key) {
-        if (initialKey && equal(key, initialKey)) return prefix.toLowerCase() + ':apikey:default';
+        if (initialKeyBuffer && boundedCredential(key) && timingSafeEqual(encodedCredential(key), initialKeyBuffer)) return prefix.toLowerCase() + ':apikey:default';
         return localLogin(db, req, 'apikey', key);
       }
       const basic = formBasic ?? req.get('authorization');
-      if (initial && equal(basic, initial)) return prefix.toLowerCase() + ':basic:' + env[prefix + '_USER'];
+      if (initialBasicBuffer && boundedCredential(basic) && timingSafeEqual(encodedCredential(basic), initialBasicBuffer)) return prefix.toLowerCase() + ':basic:' + env[prefix + '_USER'];
       return localLogin(db, req, 'basic', basic);
     };
   }
@@ -80,16 +98,20 @@ function credentials(env, prefix, mode, db) {
     if (!name.trim() || name.includes(':') || typeof secret !== 'string' || !secret.trim())
       throw Error('Credenziali non valide');
     return [prefix.toLowerCase() + ':' + mode + ':' + name,
-      mode === 'basic' ? 'Basic ' + Buffer.from(name + ':' + secret).toString('base64') : secret];
+      mode === 'basic' ? basicCredential(name, secret) : validateConfiguredCredential(secret)];
   });
   if (new Set(entries.map(row => row[1])).size !== entries.length) throw Error('API key duplicata');
+  const compiled = entries.map(([subject, value]) => [subject, encodedCredential(value)]);
   return (req, formKey) => {
     const value = formKey ?? req.get(mode === 'basic' ? 'authorization' : 'x-api-key');
-    return entries.find(([, expected]) => equal(value, expected))?.[0] ?? localLogin(db, req, mode, value);
+    if (!boundedCredential(value)) return;
+    const candidate = encodedCredential(value);
+    return compiled.find(([, expected]) => timingSafeEqual(candidate, expected))?.[0] ?? localLogin(db, req, mode, value);
   };
 }
 
 async function localLogin(db, req, mode, value) {
+  if (!boundedCredential(value)) return;
   const identity = await authenticateLocal(db, mode, value);
   if (!identity) return;
   req.generation = identity.generation;
@@ -193,9 +215,9 @@ export function webAuth(app, env, provider, db) {
     app.post('/login', loginLimiter, express.urlencoded({ extended: false, limit: '4kb' }), async (req, res) => {
       if (!equal(req.body?.csrf, req.session.csrf)) return res.sendStatus(403);
       if (req.body?.username && (typeof req.body.username !== 'string' || req.body.username.includes(':') ||
-          typeof req.body.password !== 'string')) return res.sendStatus(401);
+          typeof req.body.password !== 'string' || !req.body.username.isWellFormed() || !req.body.password.isWellFormed())) return res.sendStatus(401);
       const principal = mode === 'managed' && req.body?.username
-        ? await check(req, '', 'Basic ' + Buffer.from(req.body.username + ':' + req.body.password).toString('base64'))
+        ? await check(req, '', basicCredential(req.body.username, req.body.password))
         : await check(req, req.body?.key ?? '');
       if (!principal) return res.sendStatus(401);
       login(req, res, req.session.target || '/', Infinity, principal);

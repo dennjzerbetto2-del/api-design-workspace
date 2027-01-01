@@ -98,8 +98,9 @@ l'header `X-Workspace-CSRF` ricevuto da una risposta autenticata. I client
 HTTP che usano una sessione devono ripetere questo header sulle scritture
 (incluso logout); l'autenticazione diretta tramite header continua a
 funzionare senza token di sessione. OpenID mantiene PKCE, state e nonce.
-Le credenziali d'ambiente sono confrontate in tempo costante tramite HMAC
-con chiave effimera; le password degli utenti del registro restano protette
+Le credenziali d'ambiente sono confrontate in tempo costante tramite buffer
+di uguale dimensione, senza hash; le credenziali oltre 16384 unità UTF-16
+sono rifiutate (oltre ai limiti HTTP). Le password degli utenti del registro restano protette
 con scrypt. Non sono necessarie migrazioni dei dati.
 
 Il rate limiting è attivo anche in modalità web senza login. In caso di
