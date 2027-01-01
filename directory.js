@@ -1,3 +1,4 @@
+import { workspaceFetch as fetch } from './csrf-client.js';
 const el = id => document.getElementById(id);
 async function request(action, body = {}) {
   const response = await fetch('/directory/' + action, {

@@ -1,3 +1,4 @@
+import { workspaceFetch as fetch } from './csrf-client.js';
 import { schema31 } from './schema-form.js';
 import { lookup, pointer, sharedRoutes } from './path-refs.js';
 import { operationForm } from './operation.js';

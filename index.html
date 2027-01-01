@@ -315,6 +315,7 @@
 <script src="/swagger-editor-bundle.js"></script>
 <script src="/swagger-editor-standalone-preset.js"></script>
 <script type="module">
+  import { workspaceFetch as fetch } from '/csrf-client.js'
   import { parse } from 'yaml'
   import { editor31 } from '/preview.js'
   import { initWorkspace, draft, refreshReader } from '/workspace-ui.js'

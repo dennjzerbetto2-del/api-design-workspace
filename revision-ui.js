@@ -1,3 +1,4 @@
+import { workspaceFetch as fetch } from './csrf-client.js';
 const el = id => document.getElementById(id);
 const date = new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeStyle: 'medium' });
 
