@@ -1,3 +1,4 @@
+import { workspaceFetch as fetch } from './csrf-client.js';
 import { parse } from 'yaml';
 
 function script(src) {

@@ -51,9 +51,11 @@ test('incomplete configuration fails closed, web Basic guards private and publis
 test('API key form creates a revocable session and supports direct web headers', async t => {
   const base = await serve(t, createApp(local(t), { WEB_AUTH: 'apikey', WEB_API_KEY: 'test-only' }));
   const form = await fetch(base + '/?api=openapi.yaml', { headers: { accept: 'text/html' } });
-  assert.match(await form.text(), /type="password"/);
-  const post = (path, cookie, value) => fetch(base + path, { method: 'POST', redirect: 'manual',
-    headers: { origin: base, cookie }, body: new URLSearchParams({ key: value }) });
+  const html = await form.text();
+  assert.match(html, /type="password"/);
+  const csrf = /name="csrf" value="([^"]+)"/.exec(html)[1];
+  const post = (path, cookie, value, token = csrf) => fetch(base + path, { method: 'POST', redirect: 'manual',
+    headers: { origin: base, cookie, 'X-Workspace-CSRF': token }, body: new URLSearchParams({ key: value, csrf: token }) });
   const first = form.headers.get('set-cookie').split(';')[0];
   assert.equal((await post('/login', first, 'wrong')).status, 401);
   const login = await post('/login', first, 'test-only');
@@ -63,7 +65,8 @@ test('API key form creates a revocable session and supports direct web headers',
   const list = async headers => (await fetch(base + '/apis', { headers })).status;
   assert.equal(await list({ cookie }), 200);
   assert.equal(await list(key), 200);
-  await post('/logout', cookie, '');
+  const authenticated = await fetch(base + '/apis', { headers: { cookie } });
+  await post('/logout', cookie, '', authenticated.headers.get('X-Workspace-CSRF'));
   assert.equal(await list({ cookie }), 401);
 });
 
@@ -316,10 +319,15 @@ test('managed users and keys work across web and MCP with independent permission
     method: 'POST', headers: { origin: base, 'content-type': 'application/json', ...headers }, body: JSON.stringify(data)
   });
   const login = async fields => {
+    const form = await fetch(base + '/', { headers: { accept: 'text/html' } });
+    const csrf = /name="csrf" value="([^"]+)"/.exec(await form.text())[1];
     const res = await fetch(base + '/login', { method: 'POST', redirect: 'manual',
-      headers: { origin: base }, body: new URLSearchParams(fields) });
+      headers: { origin: base, cookie: form.headers.get('set-cookie').split(';')[0] },
+      body: new URLSearchParams({ ...fields, csrf }) });
     assert.equal(res.status, 303);
-    return { cookie: res.headers.get('set-cookie').split(';')[0] };
+    const cookie = res.headers.get('set-cookie').split(';')[0];
+    const authenticated = await fetch(base + '/apis', { headers: { cookie } });
+    return { cookie, 'X-Workspace-CSRF': authenticated.headers.get('X-Workspace-CSRF') };
   };
   const get = headers => fetch(base + '/apis', { headers });
   const user = (await admin('create_user', { name: 'anna' })).structuredContent;

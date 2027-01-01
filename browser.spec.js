@@ -1420,6 +1420,16 @@ test('web API key login opens the editor and logout revokes the browser session'
   await page.getByRole('button', { name: 'Accedi' }).click();
   await page.getByRole('heading', { name: /Workspace Catalog/ }).waitFor();
   assert.equal((await page.request.get(base + '/apis')).status(), 200);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await button('Struttura API').click();
+  await page.locator('#filter').fill('title');
+  await button('title').click();
+  await page.getByLabel('Testo', { exact: true }).fill('Authenticated Catalog');
+  await button('Conferma voce').click();
+  await button('Applica all’editor').click();
+  await button('Salva openapi.yaml').click();
+  await page.getByText('Salvato su disco').waitFor();
+  assert.match(catalog.read('openapi.yaml').yaml, /title: Authenticated Catalog/);
   await page.click('#logout');
   await page.getByLabel('API key', { exact: true }).waitFor();
   assert.equal((await page.request.get(base + '/apis')).status(), 401);

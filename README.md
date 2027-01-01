@@ -87,6 +87,45 @@ https e limitare i tentativi di accesso. Configura `WEB_ORIGIN` anche sul
 processo MCP per generare i link pubblicati corretti. Tieni i segreti fuori
 dal codice e usa credenziali separate e casuali per i due servizi.
 
+
+#### Protezioni HTTP
+
+Le richieste web che modificano lo stato devono provenire dall'origine
+configurata. In aggiunta, le sessioni con cookie (`apikey`, `managed` e
+`openid`) richiedono un token CSRF associato alla sessione e rigenerato al
+login. Il modulo di login invia il token nascosto; la GUI usa in automatico
+l'header `X-Workspace-CSRF` ricevuto da una risposta autenticata. I client
+HTTP che usano una sessione devono ripetere questo header sulle scritture
+(incluso logout); l'autenticazione diretta tramite header continua a
+funzionare senza token di sessione. OpenID mantiene PKCE, state e nonce.
+Le credenziali d'ambiente sono confrontate in tempo costante tramite buffer
+di uguale dimensione, senza hash; le credenziali oltre 16384 unità UTF-16
+sono rifiutate (oltre ai limiti HTTP). Le password degli utenti del registro restano protette
+con scrypt. Non sono necessarie migrazioni dei dati.
+
+Il rate limiting è attivo anche in modalità web senza login. In caso di
+superamento il server risponde `429` con `Retry-After`. I limiti sono per
+processo e per finestra temporale (`RATE_LIMIT_WINDOW_MS`, default 60000).
+I massimali globali coprono tutti i client; gli altri si applicano
+all'indirizzo IP del peer diretto (dietro un reverse proxy possono essere
+condivisi da più utenti). L'applicazione non usa `X-Forwarded-For` per la
+scelta del budget: applicare limiti per IP utente anche al proxy HTTPS.
+
+| Variabile | Default per finestra |
+|---|---:|
+| `WEB_RATE_LIMIT` | 1800 |
+| `MCP_RATE_LIMIT` | 600 |
+| `WEB_AUTH_FAILURE_LIMIT`, `MCP_AUTH_FAILURE_LIMIT` | 60 ciascuno |
+| `WEB_LOGIN_LIMIT` (login form/callback) | 20 |
+| `WEB_LOGOUT_LIMIT` | 120 |
+| `WEB_HEAVY_LIMIT`, `MCP_HEAVY_LIMIT` | 240 ciascuno |
+
+I limiti accettano interi positivi fino a 100000; la finestra può essere
+tra 100 e 3600000 ms. Regolare i valori in base al traffico reale e alle
+repliche. La revisione dei contratti ammette al massimo quattro lavori
+contemporanei per processo. I file Swagger serviti sono limitati agli asset
+browser necessari; metadata e sorgenti non necessari non sono pubblicati.
+
 ### Utenti locali e API key
 
 Gli amministratori globali configurati in `RBAC_ADMINS` gestiscono il

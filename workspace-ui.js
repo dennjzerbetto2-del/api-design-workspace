@@ -1,3 +1,4 @@
+import { workspaceFetch as fetch } from './csrf-client.js';
 import { initRevisions } from './revision-ui.js';
 import { initAudit } from './audit-ui.js';
 import { directory } from './directory.js';

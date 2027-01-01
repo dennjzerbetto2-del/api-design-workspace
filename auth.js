@@ -1,8 +1,10 @@
 import { authenticateLocal, active, managed } from './identities.js';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import session from 'express-session';
 import memoryStore from 'memorystore';
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
+import { rateOptions } from './rate-limit.js';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import * as oidc from 'openid-client';
 
@@ -15,9 +17,38 @@ function https(value) {
   if (url.protocol !== 'https:' || url.username || url.password) throw Error('È richiesto HTTPS');
   return url;
 }
-function equal(value, expected) {
-  const hash = text => createHash('sha256').update(text).digest();
-  return typeof value === 'string' && timingSafeEqual(hash(value), hash(expected));
+// Environment credentials already exist in plaintext configuration. Compare
+// fixed-size representations directly, not password hashes. Include the
+// length so zero padding cannot make trailing NUL code units collide, and
+// encode UTF-16LE so distinct JS strings are never normalized to UTF-8.
+const maxCredentialLength = 16 * 1024;
+function boundedCredential(value) {
+  return typeof value === 'string' && value.length <= maxCredentialLength;
+}
+function encodedCredential(value) {
+  const bytes = Buffer.alloc(4 + 2 * maxCredentialLength);
+  bytes.writeUInt32LE(value.length);
+  bytes.write(value, 4, 2 * value.length, 'utf16le');
+  return bytes;
+}
+export function equal(value, expected) {
+  if (!boundedCredential(value) || !boundedCredential(expected)) return false;
+  return timingSafeEqual(encodedCredential(value), encodedCredential(expected));
+}
+function validateConfiguredCredential(value) {
+  if (!boundedCredential(value)) throw Error('Credenziali troppo lunghe (massimo 16384 caratteri UTF-16)');
+  return value;
+}
+function basicCredential(name, secret) {
+  if (!name.isWellFormed() || !secret.isWellFormed()) throw Error('Credenziali Unicode non valide');
+  return validateConfiguredCredential('Basic ' + Buffer.from(name + ':' + secret).toString('base64'));
+}
+
+function csrfToken(req) {
+  return req.session.csrf ??= randomBytes(32).toString('hex');
+}
+function safeMethod(req) {
+  return req.method === 'GET' || req.method === 'HEAD';
 }
 
 export function originGuard(configured, web = false) {
@@ -39,16 +70,19 @@ function credentials(env, prefix, mode, db) {
     if (!env.RBAC_ADMINS) throw Error('Configurare RBAC_ADMINS per managed');
     if (env[prefix + '_USER']?.includes(':')) throw Error('Nome utente non valido');
     const initial = env[prefix + '_USER'] || env[prefix + '_PASSWORD']
-      ? 'Basic ' + Buffer.from(required(env, prefix + '_USER') + ':' + required(env, prefix + '_PASSWORD')).toString('base64') : null;
+      ? basicCredential(required(env, prefix + '_USER'), required(env, prefix + '_PASSWORD')) : null;
     const initialKey = env[prefix + '_API_KEY'];
+    if (initialKey !== undefined) validateConfiguredCredential(initialKey);
+    const initialBasicBuffer = initial && encodedCredential(initial);
+    const initialKeyBuffer = initialKey && encodedCredential(initialKey);
     return async (req, formKey, formBasic) => {
       const key = formKey ?? req.get('x-api-key');
       if (key) {
-        if (initialKey && equal(key, initialKey)) return prefix.toLowerCase() + ':apikey:default';
+        if (initialKeyBuffer && boundedCredential(key) && timingSafeEqual(encodedCredential(key), initialKeyBuffer)) return prefix.toLowerCase() + ':apikey:default';
         return localLogin(db, req, 'apikey', key);
       }
       const basic = formBasic ?? req.get('authorization');
-      if (initial && equal(basic, initial)) return prefix.toLowerCase() + ':basic:' + env[prefix + '_USER'];
+      if (initialBasicBuffer && boundedCredential(basic) && timingSafeEqual(encodedCredential(basic), initialBasicBuffer)) return prefix.toLowerCase() + ':basic:' + env[prefix + '_USER'];
       return localLogin(db, req, 'basic', basic);
     };
   }
@@ -64,16 +98,20 @@ function credentials(env, prefix, mode, db) {
     if (!name.trim() || name.includes(':') || typeof secret !== 'string' || !secret.trim())
       throw Error('Credenziali non valide');
     return [prefix.toLowerCase() + ':' + mode + ':' + name,
-      mode === 'basic' ? 'Basic ' + Buffer.from(name + ':' + secret).toString('base64') : secret];
+      mode === 'basic' ? basicCredential(name, secret) : validateConfiguredCredential(secret)];
   });
   if (new Set(entries.map(row => row[1])).size !== entries.length) throw Error('API key duplicata');
+  const compiled = entries.map(([subject, value]) => [subject, encodedCredential(value)]);
   return (req, formKey) => {
     const value = formKey ?? req.get(mode === 'basic' ? 'authorization' : 'x-api-key');
-    return entries.find(([, expected]) => equal(value, expected))?.[0] ?? localLogin(db, req, mode, value);
+    if (!boundedCredential(value)) return;
+    const candidate = encodedCredential(value);
+    return compiled.find(([, expected]) => timingSafeEqual(candidate, expected))?.[0] ?? localLogin(db, req, mode, value);
   };
 }
 
 async function localLogin(db, req, mode, value) {
+  if (!boundedCredential(value)) return;
   const identity = await authenticateLocal(db, mode, value);
   if (!identity) return;
   req.generation = identity.generation;
@@ -111,6 +149,12 @@ export function mcpAuth(env, resolver, db) {
 export function webAuth(app, env, provider, db) {
   const mode = env.WEB_AUTH ?? 'none';
   if (mode === 'none') return;
+  const authLimiter = rateLimit(rateOptions(env, 'WEB', 'AUTH_FAILURE', 60, {
+    skipSuccessfulRequests: true, requestWasSuccessful: (_, res) => res.statusCode !== 401,
+    skip: req => req.method === 'POST' && req.path === '/logout'
+  }));
+  const loginLimiter = rateLimit(rateOptions(env, 'WEB', 'LOGIN', 20));
+  app.use(authLimiter);
   const check = mode === 'openid' ? null : credentials(env, 'WEB', mode, db);
   app.use((req, res, next) => { res.set('Cache-Control','private, no-store'); next(); });
   if (mode === 'basic') {
@@ -139,19 +183,24 @@ export function webAuth(app, env, provider, db) {
     req.session.regenerate(error => {
       if (error) return res.sendStatus(500);
       req.session.principal = principal;
+      csrfToken(req);
       req.session.generation = req.generation;
       req.session.until = Math.min(Date.now() + 3600000, expires);
       res.redirect(303, target);
     });
   }
-  app.post('/logout', (req, res) => req.session.destroy(error => {
-    if (error) return res.sendStatus(500);
-    res.clearCookie(secure ? '__Host-workspace' : 'workspace.sid', { secure, httpOnly: true, sameSite: 'lax' });
-    res.sendStatus(204);
-  }));
+  const logoutLimiter = rateLimit(rateOptions(env, 'WEB', 'LOGOUT', 120));
+  app.post('/logout', logoutLimiter, (req, res) => {
+    if (!equal(req.get('X-Workspace-CSRF'), req.session.csrf)) return res.sendStatus(403);
+    req.session.destroy(error => {
+      if (error) return res.sendStatus(500);
+      res.clearCookie(secure ? '__Host-workspace' : 'workspace.sid', { secure, httpOnly: true, sameSite: 'lax' });
+      res.sendStatus(204);
+    });
+  });
   if (mode === 'openid') {
     app.get('/logged-out', (_, res) => res.send('<!doctype html><title>Repository API</title><p>Sessione locale terminata.</p><a href="/">Accedi</a>'));
-    app.get('/auth/callback', async (req, res) => {
+    app.get('/auth/callback', loginLimiter, async (req, res) => {
       const flow = req.session.flow;
       delete req.session.flow;
       if (!flow) return res.sendStatus(401);
@@ -163,11 +212,12 @@ export function webAuth(app, env, provider, db) {
       } catch { res.sendStatus(401); }
     });
   } else {
-    app.post('/login', express.urlencoded({ extended: false, limit: '4kb' }), async (req, res) => {
+    app.post('/login', loginLimiter, express.urlencoded({ extended: false, limit: '4kb' }), async (req, res) => {
+      if (!equal(req.body?.csrf, req.session.csrf)) return res.sendStatus(403);
       if (req.body?.username && (typeof req.body.username !== 'string' || req.body.username.includes(':') ||
-          typeof req.body.password !== 'string')) return res.sendStatus(401);
+          typeof req.body.password !== 'string' || !req.body.username.isWellFormed() || !req.body.password.isWellFormed())) return res.sendStatus(401);
       const principal = mode === 'managed' && req.body?.username
-        ? await check(req, '', 'Basic ' + Buffer.from(req.body.username + ':' + req.body.password).toString('base64'))
+        ? await check(req, '', basicCredential(req.body.username, req.body.password))
         : await check(req, req.body?.key ?? '');
       if (!principal) return res.sendStatus(401);
       login(req, res, req.session.target || '/', Infinity, principal);
@@ -176,9 +226,10 @@ export function webAuth(app, env, provider, db) {
   app.use(async (req, res, next) => {
     if (req.session.until > Date.now() && (!managed(req.session.principal) ||
         await active(db, req.session.principal, req.session.generation))) {
+      if (!safeMethod(req) && !equal(req.get('X-Workspace-CSRF'), req.session.csrf)) return res.sendStatus(403);
       req.generation = req.session.generation;
       req.principal = req.session.principal;
-      res.set('X-Workspace-Session', mode);
+      res.set('X-Workspace-Session', mode).set('X-Workspace-CSRF', csrfToken(req));
       return next();
     }
     req.principal = await check?.(req);
@@ -186,8 +237,10 @@ export function webAuth(app, env, provider, db) {
     if (req.method !== 'GET' || !req.get('accept')?.includes('text/html')) return res.sendStatus(401);
     const target = /^\/(?![\/\\])/.test(req.originalUrl) ? req.originalUrl : '/';
     if (mode === 'apikey' || mode === 'managed') {
+      const token = csrfToken(req);
       const form = mode === 'managed' ? `
         <form action="/login" method="post">
+          <input type="hidden" name="csrf" value="${token}">
           <label>Utente <input name="username" autocomplete="username" required></label>
           <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
           <button>Accedi con password</button>
@@ -206,6 +259,7 @@ export function webAuth(app, env, provider, db) {
           </style>
           <main><h1>Repository API</h1>${form}
           <form action="/login" method="post">
+          <input type="hidden" name="csrf" value="${token}">
             <label>API key <input type="password" name="key" autocomplete="off" required></label>
             <button>Accedi</button>
           </form></main></html>`);
